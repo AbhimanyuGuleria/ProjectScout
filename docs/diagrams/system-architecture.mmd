@@ -1,0 +1,25 @@
+flowchart LR
+    subgraph Browser["User browser"]
+        UI["Next.js UI<br/>React, TypeScript, Tailwind"]
+    end
+
+    subgraph Frontend["Frontend origin - Vercel in production"]
+        Rewrite["Same-origin /api/v1/* rewrite"]
+    end
+
+    subgraph Backend["FastAPI modular monolith - Docker-hosted"]
+        API["API process<br/>FastAPI + Pydantic"]
+        Worker["Worker process<br/>job consumer"]
+    end
+
+    DB[("PostgreSQL 16<br/>+ pgvector")]
+    Sources["Source APIs<br/>GitHub, arXiv, Hugging Face"]
+    AI["AI providers<br/>Ollama, OpenAI-compatible, Gemini, or disabled"]
+
+    UI -->|"same-origin requests"| Rewrite
+    Rewrite -->|"HTTP + cookies"| API
+    API -->|"SQL / asyncpg"| DB
+    Worker -->|"SQL / job claiming"| DB
+    Worker -->|"connector calls"| Sources
+    Worker -->|"validated structured output"| AI
+    API -->|"optional structured output"| AI

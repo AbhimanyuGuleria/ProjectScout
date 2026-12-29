@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "projectscout-backend"
+version = "0.1.0"
+description = "ProjectScout FastAPI backend"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "alembic>=1.20,<2",
+  "asyncpg>=0.32,<1",
+  "fastapi>=0.170,<0.171",
+  "pydantic>=2.14,<3",
+  "pydantic-settings>=2.16,<3",
+  "sqlalchemy[asyncio]>=2.1,<2.2",
+  "structlog>=26.1,<27",
+  "uvicorn[standard]>=0.58,<0.59",
+]
+
+[project.optional-dependencies]
+dev = [
+  "httpx>=0.29,<0.30",
+  "mypy>=2.5,<3",
+  "pytest>=9.2,<10",
+  "pytest-asyncio>=1.5,<2",
+  "ruff>=0.17,<0.18",
+]
+# Optional Docker-less PostgreSQL 16 + pgvector server for local verification.
+localdb = [
+  "pgserver>=0.1.4,<0.2; python_version < '3.13'",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = [
+  "integration: requires a live PostgreSQL database with pgvector",
+]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unused_configs = true
+exclude = ["alembic"]

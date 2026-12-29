@@ -1,0 +1,40 @@
+erDiagram
+    users ||--o| student_profiles : has
+    users ||--o{ auth_sessions : owns
+    users ||--o{ auth_tokens : owns
+    users ||--o{ search_queries : runs
+    users ||--o{ saved_projects : saves
+    users ||--o{ project_views : views
+    users ||--o{ project_comparisons : creates
+    users ||--o{ generated_roadmaps : owns
+    users ||--o{ analysis_reports : owns
+    users ||--o{ user_skills : has
+    users ||--o{ user_domains : has
+
+    academic_branches ||--o{ specializations : contains
+    academic_branches ||--o{ student_profiles : declared_by
+    academic_branches ||--o{ branch_domains : maps
+    specializations ||--o{ student_profiles : declared_by
+    specializations ||--o{ specialization_domains : maps
+    domains ||--o{ branch_domains : maps
+    domains ||--o{ specialization_domains : maps
+    domains ||--o{ user_domains : selected_as
+    domains ||--o{ project_domains : classifies
+    skills ||--o{ user_skills : selected_as
+    skills ||--o{ project_technologies : canonicalizes
+
+    projects ||--o{ project_sources : backed_by
+    projects ||--o{ project_embeddings : embedded_as
+    projects ||--o{ project_technologies : uses
+    projects ||--o{ project_domains : classified_as
+    projects ||--o{ project_categories : typed_as
+    projects ||--o{ search_results : matched
+    projects ||--o{ saved_projects : bookmarked
+    projects ||--o{ project_views : viewed
+    projects ||--o{ comparison_projects : compared
+    projects ||--o{ generated_roadmaps : targets
+    projects ||--o{ analysis_reports : subject
+    categories ||--o{ project_categories : types
+
+    search_queries ||--o{ search_results : returns
+    project_comparisons ||--|{ comparison_projects : contains

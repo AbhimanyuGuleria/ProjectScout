@@ -1,0 +1,22 @@
+flowchart TD
+    Q["Query + student profile + constraints"] --> E["Embedding: BAAI/bge-small-en-v1.5 (384 dims)"]
+    Q --> K["PostgreSQL full-text search"]
+    E --> V["pgvector cosine candidate retrieval"]
+    K --> W["Keyword candidates"]
+    V --> R["Reciprocal Rank Fusion (RRF)"]
+    W --> R
+    R --> G["Weighted ranker: 10 explainable components"]
+    P["Student profile: branch, domains, skills, constraints"] --> G
+    G --> H["Ranked results + score contributions"]
+    H --> X["Deterministic explanation generated from contributions"]
+
+    S["Source connectors: GitHub, arXiv, Hugging Face"] --> N["Normalize, deduplicate, store provenance and retrieved_at"]
+    N --> O["Projects, source records, taxonomy tags, embeddings"]
+    O --> V
+    O --> K
+
+    H --> C["User selects projects to compare or plan"]
+    C --> A["Deterministic comparison / gap analysis / roadmap input"]
+    A --> L{"AI provider enabled?"}
+    L -->|"Yes"| M["Structured AI output validated by Pydantic; evidence IDs only"]
+    L -->|"No"| Z["503 for AI-only actions; deterministic features remain available"]
