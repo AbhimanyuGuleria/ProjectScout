@@ -96,7 +96,8 @@ if (-not $SkipFrontend) {
 Write-Host ""
 Write-Host "Bootstrap complete." -ForegroundColor Green
 Write-Host "Next steps:"
-Write-Host "  1. Start the database and API with Docker:  docker compose up --build"
-Write-Host "     (or see README.md for the optional Docker-less local PostgreSQL fallback)"
-Write-Host "  2. Start the frontend:                       cd frontend; npm run dev"
-Write-Host "  3. Open http://localhost:3000 for live Phase 1 readiness checks."
+Write-Host "  1. Start the database, migrations, API, and worker with Docker: docker compose up --build"
+Write-Host "     (or see README.md for the optional Docker-less local PostgreSQL fallback,"
+Write-Host "      which requires running alembic upgrade head and app.cli seed-taxonomy)"
+Write-Host "  2. Start the frontend:                                         cd frontend; npm run dev"
+Write-Host "  3. Open http://localhost:3000 for the live status page and http://localhost:8000/docs for API docs."

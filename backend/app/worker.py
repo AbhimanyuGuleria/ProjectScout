@@ -1,7 +1,8 @@
 """Background worker entrypoint.
 
 Phase 1 provides only a database connectivity heartbeat. Phase 2 adds the
-job-claiming loop and handlers once the jobs table and services exist.
+``jobs`` table and ORM model; the job-claiming loop and handlers arrive with
+source connectors and retrieval in later phases.
 """
 
 import asyncio
@@ -23,7 +24,7 @@ async def run_worker() -> None:
     logger.info("worker.started", environment=settings.app_env)
     logger.info(
         "worker.job_loop_pending",
-        message="No job handlers are registered in Phase 1; heartbeat only.",
+        message="No job handlers are registered yet; heartbeat only.",
     )
     try:
         while True:

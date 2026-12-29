@@ -2,7 +2,7 @@ import json
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -26,6 +26,43 @@ class Settings(BaseSettings):
     cors_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
+
+    # Session and auth-token lifetimes (seconds).
+    cookie_secure: bool = True
+    session_idle_ttl_seconds: int = Field(default=7 * 24 * 60 * 60, ge=60)
+    session_absolute_ttl_seconds: int = Field(default=30 * 24 * 60 * 60, ge=60)
+    email_verification_ttl_seconds: int = Field(default=24 * 60 * 60, ge=60)
+    password_reset_ttl_seconds: int = Field(default=60 * 60, ge=60)
+    # Development convenience only: logs raw verification/reset tokens. Refused
+    # in production and off by default.
+    auth_dev_log_tokens: bool = False
+    # Number of trusted reverse proxies whose X-Forwarded-For entries may be
+    # used to determine the client IP for rate limiting. Keep 0 when the API is
+    # directly reachable without a trusted proxy.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=5)
+
+    # Rate-limit policies (fixed windows, per account or client IP).
+    rate_limit_enabled: bool = True
+    auth_rate_limit_window_seconds: int = Field(default=15 * 60, ge=1)
+    login_rate_limit_account: int = Field(default=10, ge=1)
+    login_rate_limit_ip: int = Field(default=60, ge=1)
+    register_rate_limit_ip: int = Field(default=20, ge=1)
+    verify_email_rate_limit_ip: int = Field(default=30, ge=1)
+    password_reset_rate_limit_account: int = Field(default=5, ge=1)
+    password_reset_rate_limit_ip: int = Field(default=20, ge=1)
+    password_reset_confirm_rate_limit_ip: int = Field(default=20, ge=1)
+
+    @model_validator(mode="after")
+    def validate_auth_settings(self) -> "Settings":
+        if self.session_idle_ttl_seconds > self.session_absolute_ttl_seconds:
+            raise ValueError(
+                "SESSION_IDLE_TTL_SECONDS must not exceed SESSION_ABSOLUTE_TTL_SECONDS"
+            )
+        if self.app_env == "production" and self.auth_dev_log_tokens:
+            raise ValueError("AUTH_DEV_LOG_TOKENS must be disabled in production")
+        if self.app_env == "production" and not self.cookie_secure:
+            raise ValueError("COOKIE_SECURE must be enabled in production")
+        return self
 
     @field_validator("database_url", mode="before")
     @classmethod

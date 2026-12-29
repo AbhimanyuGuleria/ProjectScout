@@ -3,9 +3,14 @@ from functools import lru_cache
 
 import structlog
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 
 logger = structlog.get_logger(__name__)
 
@@ -20,10 +25,18 @@ class DatabaseReadiness:
     error: str | None = None
 
 
+def create_engine_from_settings(settings: Settings) -> AsyncEngine:
+    return create_async_engine(settings.database_url, pool_pre_ping=True)
+
+
+def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+
+
 @lru_cache
 def get_engine() -> AsyncEngine:
-    settings = get_settings()
-    return create_async_engine(settings.database_url, pool_pre_ping=True)
+    """Process-wide engine for CLI and worker entrypoints."""
+    return create_engine_from_settings(get_settings())
 
 
 async def dispose_engine() -> None:

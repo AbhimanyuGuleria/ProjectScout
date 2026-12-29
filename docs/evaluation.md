@@ -1,8 +1,11 @@
 # Evaluation Approach
 
-**Status:** Strategy baseline. Phase 1 establishes static checks, unit tests,
-integration tests for PostgreSQL/pgvector, and a CI skeleton. Retrieval, ranking,
-connector, and AI evaluations are built in Phases 4–9.
+**Status:** Strategy baseline. Phase 1 established static checks, unit tests,
+integration tests for PostgreSQL/pgvector, and a CI skeleton. Phase 2 adds
+migration round-trip/model-parity tests and database-backed integration coverage
+for auth, sessions, CSRF/origin checks, rate limiting, profiles, taxonomy
+seeding, and the CLI. Retrieval, ranking, connector, and AI evaluations are
+built in Phases 4–9.
 
 ## 1. Evaluation Goals
 
@@ -20,32 +23,68 @@ connector, and AI evaluations are built in Phases 4–9.
 
 | Layer | Scope | Gate |
 | --- | --- | --- |
-| Backend unit | Config parsing, middleware/request IDs, error envelopes, readiness states, ranking math, RRF, explanation templates, schema validators, URL rejection, disabled-provider behavior | Runs on every PR without a database. |
-| Backend integration | PostgreSQL + pgvector extension, migrations, constraint/index behavior, pgvector cosine query, full-text retrieval, repository/service flows | Runs on every PR with `pgvector/pgvector:pg16` service. |
+| Backend unit | Config parsing and production guards, middleware/request IDs, error envelopes, readiness states, Argon2id/token/cookie helpers, request schemas, origin/client-IP dependencies, token delivery adapters, seed-data consistency; later: ranking math, RRF, explanation templates, URL rejection, disabled-provider behavior | Runs on every PR without a database. |
+| Backend integration | PostgreSQL + pgvector extension, migration upgrade/downgrade/model-parity, constraint/index behavior, generated full-text search and pgvector queries, auth/session/verification/reset flows, CSRF/origin enforcement, rate limits, profile/skills/domains isolation, taxonomy APIs and idempotent seeding, CLI JSON output; later: connectors/retrieval/report flows | Runs on every PR with `pgvector/pgvector:pg16` service. |
 | Connector fixtures | Parse recorded/synthetic source payloads for GitHub, arXiv, and Hugging Face; rate-limit/backoff handling; normalization; provenance and `retrieved_at`; deduplication | Offline; fixture files are committed. Optional live smoke tests are non-gating. |
-| API/contract | Auth, validation, error codes, pagination, ownership checks, CSRF/cookie behavior | Integration/contract tests with isolated database state. |
-| Frontend | ESLint, TypeScript, production build, component/unit tests, accessibility checks, end-to-end critical journeys | Every PR once frontend tests exist. |
-| End-to-end | Register/login, build profile, search, inspect evidence, save, compare, generate roadmap | Seeded dedicated test DB and stub AI provider; no production data. |
+| API/contract | Auth, validation, error codes, pagination, ownership checks, CSRF/cookie behavior (auth/profile covered in Phase 2; later resources added with their endpoints) | Integration/contract tests with isolated database state. |
+| Frontend | ESLint, TypeScript, production build, component/unit tests, accessibility checks, end-to-end critical journeys | Static gates on every PR; component/E2E tests arrive with frontend features (Phase 3+). |
+| End-to-end | Register/login, verify/reset (with email adapter test double), build profile, search, inspect evidence, save, compare, generate roadmap | Seeded dedicated test DB and stub AI/email adapters; no production data. |
 | Evaluation harness | Retrieval/ranking metrics, AI grounding checks, prompt-injection fixtures | Scheduled and before releases; reports archived in docs. |
-| Infrastructure | Compose config validation, Docker image build, health/readiness probes, migration run | CI and deployment checks. |
+| Infrastructure | Compose config validation, Docker image build, health/readiness probes, migration run | CI and deployment checks (Compose runtime not yet executed locally; see progress). |
 
-## 3. Phase 1 Verification Scope
+## 3. Verification Scope Through Phase 2
 
-Phase 1 runs:
+### Backend gates
 
-- Backend: `ruff check`, `ruff format --check`, `mypy app`, pytest unit tests,
-  pytest integration tests when `TEST_DATABASE_URL` is set, and `check-db` CLI.
-- Frontend: `npm run lint`, `npm run typecheck` (`next typegen && tsc --noEmit`),
-  `npm run build`.
-- Live local integration: FastAPI and built Next.js server against local
-  PostgreSQL 16 + pgvector; `/api/v1/health` and `/api/v1/ready` verified
-  directly and through the Next.js `/api/v1` proxy; browser rendering verified
-  with a headless browser.
-- CI workflow: backend checks with a pgvector service container, frontend
-  checks, and `docker compose config --quiet`.
+- `ruff check .`, `ruff format --check .`, `mypy app` (strict), and
+  `pytest tests/unit -q` without a database.
+- `pytest tests/integration -q` with `TEST_DATABASE_URL` pointing at PostgreSQL
+  16 + pgvector. The session fixture applies migrations and seeds taxonomy;
+  migration round-trip tests create and drop isolated temporary databases.
+- `alembic upgrade head`, `alembic check`, `alembic downgrade base`, and
+  re-upgrade against a real database; plus `python -m app.cli check-db` and
+  `python -m app.cli seed-taxonomy`.
+- Deterministic and offline: tests use a low-cost Argon2 hasher for speed, a
+  capturing token delivery adapter instead of email, and no external network
+  calls.
 
-Recorded Phase 1 results and environment limitations are in
-[progress.md](progress.md).
+### Phase 2 coverage summary
+
+- **Schema/migrations:** upgrade → downgrade to base → upgrade on a temporary
+  database; `alembic check` parity with ORM metadata; all 30 tables exist with
+  `alembic_version`; invalid rows rejected for lowercase email, enums, negative
+  counts, extra selections, non-HTTP(S) source URLs; generated `tsvector` full
+  text query; pgvector `vector(384)` insert and cosine query.
+- **Auth/session:** generic registration 202 and hashed single-use token;
+  duplicate registration indistinguishable and no token issued; login with
+  unverified email, hardened cookie flags, hashed session/CSRF storage; generic
+  login failures; rehash on outdated hash; logout revocation and cookie
+  clearing; verify-email single use/expiry/wrong type and cross-token
+  invalidation; password-reset request generic/rotation/weak-password/reuse and
+  session revocation; sliding idle and fixed absolute session expiry; disabled
+  user rejection; unauthenticated access rejection.
+- **CSRF and origin:** all authenticated mutations require a token matching the
+  cookie and session; mismatched/forged/missing tokens rejected; untrusted
+  `Origin` and `Sec-Fetch-Site: cross-site` rejected; CORS preflight allows
+  `X-CSRF-Token` only for configured origins.
+- **Rate limits:** per-account login limit, per-account isolation, register IP
+  limit with persisted counters and `Retry-After`, password-reset per-account
+  limit, verify-email IP limit applied before token validation, disable switch,
+  trusted proxy hop resolution.
+- **Profiles:** default empty overview; full/partial updates and explicit null
+  clearing; branch-change specialization auto-clear; unknown/mismatched
+  references rejected with no partial writes; branch removal rules; skills and
+  domains replacement, validation, ordering, clearing, and cross-user
+  isolation.
+- **Taxonomy/seed/CLI:** canonical counts and ordering from public endpoints;
+  branches endpoint parity; seed idempotency preserving all term IDs and
+  profile references; seed restoring modified names and missing mappings; CLI
+  `check-db` and `seed-taxonomy` JSON output.
+
+Exact counts, commands, timings, and environment notes are recorded in
+[progress.md](progress.md). The current CI workflow runs the same backend gates
+against a `pgvector/pgvector:pg16` service container, plus frontend static
+checks and `docker compose config --quiet`.
 
 ## 4. Retrieval and Ranking Evaluation (Phase 5, expanded in Phase 9)
 
@@ -113,9 +152,11 @@ methodology notes.
 ## 7. Frontend and UX Evaluation
 
 - Static gates: lint, strict TypeScript, production build.
-- Component tests for loading, empty, error, degraded, and ready states.
+- Component tests for loading, empty, error, degraded, and ready states, plus
+  planned auth/profile flows (Phase 3+).
 - Accessibility checks (keyboard navigation, focus, labels, contrast).
-- Browser verification of live readiness through the same-origin proxy.
+- Browser verification of live readiness and auth/profile journeys through the
+  same-origin proxy once browser flows exist.
 - UI honesty checks: no dead buttons, no fabricated results, and all derived/AI
   content visibly labelled.
 

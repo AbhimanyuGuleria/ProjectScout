@@ -8,44 +8,64 @@ designed to help students discover real projects from GitHub, arXiv, and Hugging
 Face, compare options, and plan learning roadmaps without invented sources or
 links.
 
-> **Current status: Phase 1 — Foundation.** The API, PostgreSQL + pgvector
-> readiness checks, frontend proxy, and live status page are working. Accounts,
-> project catalog, search, ranking, connectors, and AI features are **not**
-> implemented yet. See [docs/progress.md](docs/progress.md) for verification
-> results and the Docker runtime limitation.
+> **Current status: Phase 2 — Backend foundation complete.** The 30-table
+> PostgreSQL + pgvector schema, reversible Alembic migrations, taxonomy seeding,
+> cookie-based authentication with CSRF protection and rate limits, and
+> student-profile APIs are implemented and tested. The frontend is still the
+> Phase 1 live status page. Source connectors, project catalog, search, ranking,
+> and AI features are **not** implemented yet. See
+> [docs/progress.md](docs/progress.md) for verification results and environment
+> limitations.
 
 ## What works now
 
-- **FastAPI foundation** with validated settings, structured logging, request
-  IDs, CORS allowlist, uniform error envelopes, and sanitized 500 responses.
+- **Database schema and migrations:** SQLAlchemy 2 models for all 30 tables and
+  a reversible initial Alembic revision (`0001_initial_schema`) with 35 `CHECK`
+  constraints, HNSW vector index, GIN full-text index, and generated
+  `search_vector`. `alembic check` confirms model/migration parity.
+- **Taxonomy seed:** idempotent `python -m app.cli seed-taxonomy` populates 8
+  academic branches, 34 specializations, 29 domains, 8 categories, 60 skills,
+  and 53/96 branch/specialization-domain mappings while preserving IDs.
+- **Authentication and sessions:** email/password registration, login, logout,
+  session lookup, single-use email verification, and password reset. Passwords
+  use Argon2id; opaque session/CSRF tokens are stored SHA-256-hashed; sessions
+  have sliding idle (7 day) and fixed absolute (30 day) expiry; cookies are
+  `HttpOnly`/`SameSite=Lax` (`Secure` by default); mutations require
+  `X-CSRF-Token` plus origin checks; database-backed rate limits cover auth
+  endpoints.
+- **Profiles and taxonomy APIs:** public `GET /api/v1/taxonomies` and
+  `GET /api/v1/branches`; authenticated `GET/PUT /api/v1/me/profile` and
+  `PUT /api/v1/me/skills`, `PUT /api/v1/me/domains` with taxonomy validation,
+  branch/specialization consistency, and per-user isolation.
 - **System endpoints:** `GET /health` and `GET /api/v1/health` (liveness),
   `GET /ready` and `GET /api/v1/ready` (PostgreSQL + pgvector readiness,
-  returning 503 when unavailable).
+  returning 503 when unavailable), plus `/docs` and `/openapi.json`.
 - **Worker skeleton:** `python -m app.worker` verifies database connectivity on
-  a heartbeat; no job handlers are registered yet.
-- **Next.js 16 frontend** with a polished Phase 1 status page that calls
-  same-origin `/api/v1/health` and `/api/v1/ready` and shows live states,
-  including degraded database state.
-- **Same-origin proxy:** Next.js rewrites `/api/v1/*` to the server-only
-  `BACKEND_URL`; backend URLs and credentials never reach the browser.
-- **Infrastructure:** `docker-compose.yml` (`db`, `api`, `worker`), backend
-  `Dockerfile`, PostgreSQL init script enabling `vector`, pinned lockfiles, and
-  a GitHub Actions CI skeleton.
-- **Tests and checks:** backend unit and PostgreSQL/pgvector integration tests,
-  Ruff, mypy, ESLint, TypeScript, and production frontend build.
+  a heartbeat. The `jobs` table exists; the job-claiming loop and handlers are
+  not implemented yet.
+- **Next.js 16 frontend:** polished Phase 1 status page calling same-origin
+  `/api/v1/health` and `/api/v1/ready` through the server-side `BACKEND_URL`
+  rewrite. Auth/profile screens are Phase 3 work.
+- **Infrastructure:** `docker-compose.yml` with `db` (pgvector/pgvector:pg16),
+  one-shot `migrate` (Alembic + taxonomy seed), `api`, and `worker`; non-root
+  backend `Dockerfile`; PostgreSQL init script; pinned lockfiles; GitHub
+  Actions CI skeleton.
+- **Tests and checks:** 64 backend unit tests and 38 PostgreSQL integration
+  tests, Ruff, strict mypy, frontend ESLint/TypeScript/build, and Compose config
+  validation in CI.
 
-Not yet available: registration/login, student profiles, database migrations,
-source connectors, embeddings, hybrid search, ranking, saved projects,
-comparison, AI providers, gap analysis, or roadmaps. These are later phases.
+Not yet available: frontend auth/profile UI, email delivery, source connectors,
+embeddings, hybrid search, ranking, saved projects, comparisons, AI providers,
+gap analysis, roadmaps, and the background job loop. These are later phases.
 
 ## Stack
 
 | Layer | Technology |
 | --- | --- |
 | Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4 (shadcn/ui planned in Phase 3) |
-| Backend | FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2 async, asyncpg, Alembic, structlog, Uvicorn |
-| Database | PostgreSQL 16 + pgvector; `vector(384)` planned for `BAAI/bge-small-en-v1.5` |
-| Worker | Same Python codebase, separate process, `jobs` table with `FOR UPDATE SKIP LOCKED` (Phase 2/4) |
+| Backend | FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2 async, asyncpg, Alembic, argon2-cffi, structlog, Uvicorn |
+| Database | PostgreSQL 16 + pgvector; `vector(384)` column and HNSW index ready for `BAAI/bge-small-en-v1.5` |
+| Worker | Same Python codebase, separate process; `jobs` table with `FOR UPDATE SKIP LOCKED` claiming designed for later phases |
 | AI providers (planned) | Ollama by default, OpenAI-compatible, Gemini, disabled/503 state |
 | Local tooling | Docker Compose, uv (Python 3.12), npm; optional `pgserver` local PostgreSQL fallback |
 | Production direction | Vercel frontend + Docker-hosted FastAPI + managed PostgreSQL with pgvector |
@@ -55,9 +75,10 @@ comparison, AI providers, gap analysis, or roadmaps. These are later phases.
 ```text
 .
 ├── backend/
-│   ├── app/                 FastAPI app, core, db readiness, schemas, worker, CLI
-│   ├── tests/               Unit and integration tests
-│   ├── Dockerfile           Python 3.12 slim, non-root runtime
+│   ├── alembic/             Async Alembic environment + 0001_initial_schema.py
+│   ├── app/                 FastAPI app, core, models, schemas, services, db seed, worker, CLI
+│   ├── tests/               Unit and PostgreSQL integration tests
+│   ├── Dockerfile           Python 3.12 slim, non-root runtime, includes Alembic assets
 │   ├── pyproject.toml       Dependencies, tools, optional dev/localdb extras
 │   └── uv.lock              Locked backend dependencies
 ├── frontend/
@@ -66,10 +87,10 @@ comparison, AI providers, gap analysis, or roadmaps. These are later phases.
 │   ├── next.config.ts       `/api/v1/*` rewrite using server-only BACKEND_URL
 │   └── package-lock.json    Locked frontend dependencies
 ├── docs/                    Approved plan, designs, diagrams, progress
-├── infra/postgres/init/     One-time PostgreSQL extension initialization
+├── infra/postgres/init/     One-time PostgreSQL `vector` extension initialization
 ├── scripts/                 dev_bootstrap.ps1 and optional local_db.py
 ├── .github/workflows/ci.yml CI skeleton
-├── docker-compose.yml       Local db + api + worker stack
+├── docker-compose.yml       Local db + migrate + api + worker stack
 └── .env.example             Compose environment placeholders/defaults
 ```
 
@@ -82,7 +103,7 @@ Prerequisites: Docker Desktop (WSL2 backend preferred on Windows) and Node.js
 # 1. Create local Compose environment values
 Copy-Item .env.example .env
 
-# 2. Build and start PostgreSQL + pgvector, API, and worker
+# 2. Build and start PostgreSQL + pgvector, migrations/seed, API, and worker
 docker compose up --build
 
 # 3. In a second terminal, start the frontend
@@ -94,25 +115,44 @@ npm run dev
 
 What the commands do:
 
-- `Copy-Item .env.example .env` creates local-only defaults for Compose.
-- `docker compose up --build` builds the backend image and starts `db`, `api`,
-  and `worker`; `api` and `worker` wait for a healthy database, and the init
-  script enables `vector` on the first database volume.
+- `Copy-Item .env.example .env` creates local-only defaults for Compose,
+  including `COOKIE_SECURE=false` and `AUTH_DEV_LOG_TOKENS=true` for plain-HTTP
+  localhost development.
+- `docker compose up --build` builds the backend image and starts `db`,
+  `migrate`, `api`, and `worker`. `db` enables `vector` on first initialization
+  of its volume; the one-shot `migrate` service waits for a healthy database,
+  runs `alembic upgrade head && python -m app.cli seed-taxonomy`, and exits;
+  `api` and `worker` start only after `migrate` succeeds.
 - `npm ci` installs the exact frontend dependencies from `package-lock.json`.
 - `npm run dev` serves Next.js at `http://localhost:3000` and forwards
   `/api/v1/*` to `BACKEND_URL` (default `http://localhost:8000`).
 
-Open `http://localhost:3000` for the live readiness page. Direct checks:
+Open `http://localhost:3000` for the live status page and
+`http://localhost:8000/docs` for interactive API documentation. Useful checks:
 
 ```powershell
 curl.exe http://localhost:8000/api/v1/health
 curl.exe http://localhost:8000/api/v1/ready
 curl.exe http://localhost:3000/api/v1/ready   # through the Next.js proxy
+curl.exe http://localhost:8000/api/v1/taxonomies
+docker compose logs migrate                   # migration + seed summary
+docker compose logs -f api                    # auth.dev_token_issued logs in local dev
+docker compose logs -f worker                 # heartbeat only; no job handlers yet
 ```
 
-API documentation is at `http://localhost:8000/docs`. Worker logs:
-`docker compose logs -f worker`. To reset local database data (destructive):
-`docker compose down -v`.
+Local auth notes:
+
+- `AUTH_DEV_LOG_TOKENS=true` logs raw email-verification and password-reset
+  tokens as structured `auth.dev_token_issued` events in the API logs; no email
+  provider exists yet. This flag is refused when `APP_ENV=production`.
+- Browser auth requests must send an allowed `Origin` (the local frontend
+  origins are configured in Compose), and authenticated mutations must send
+  `X-CSRF-Token` matching the `projectscout_csrf` cookie. See
+  [docs/api.md](docs/api.md) for request/response examples and
+  [docs/security.md](docs/security.md) for cookie/CSRF details.
+- To reset local database data (destructive): `docker compose down -v`. The next
+  `docker compose up --build` recreates the volume, extension, schema, and seed
+  data. To re-run migrations/seed only: `docker compose run --rm migrate`.
 
 You can also copy env files and install locked dependencies with:
 
@@ -120,11 +160,13 @@ You can also copy env files and install locked dependencies with:
 powershell -ExecutionPolicy Bypass -File .\scripts\dev_bootstrap.ps1
 ```
 
-> **Verification note:** The machine used to implement Phase 1 did not have
-> Docker installed, so Compose was syntax-validated but **not executed** there.
-> Live readiness was verified with the optional local `pgserver` fallback below.
-> Run Compose on a Docker-capable host (or let CI validate its config) before
-> relying on it. Details: [docs/progress.md](docs/progress.md).
+> **Verification note:** The machine used to implement Phases 1–2 did not have
+> Docker installed, so Compose was YAML/semantics-reviewed and
+> **not executed** there. Migrations, seeding, auth, and readiness were verified
+> against a real local PostgreSQL 16 + pgvector instance via the optional
+> `pgserver` fallback below. Run Compose on a Docker-capable host (or let CI
+> validate its config) before relying on it. Details:
+> [docs/progress.md](docs/progress.md).
 
 ## Quick start without Docker (optional fallback)
 
@@ -147,11 +189,20 @@ Copy the printed `DATABASE_URL=...` value, then in a second terminal:
 ```powershell
 Set-Location backend
 $env:DATABASE_URL = "postgresql+asyncpg://postgres:@127.0.0.1:<port>/postgres"
+
+# Apply schema migrations and seed canonical taxonomy
+.\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\python.exe -m app.cli seed-taxonomy
+
+# Confirm connectivity/pgvector, then start the API
 .\.venv\Scripts\python.exe -m app.cli check-db
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-In a third terminal:
+For plain-HTTP local auth flows outside Docker, also set
+`$env:COOKIE_SECURE="false"` and `$env:AUTH_DEV_LOG_TOKENS="true"` in that
+terminal (or keep a local `backend/.env` copied from `backend/.env.example`).
+In a third terminal start the frontend:
 
 ```powershell
 Set-Location frontend
@@ -161,7 +212,9 @@ npm run dev
 ```
 
 `local_db.py` creates the `vector` extension, stops PostgreSQL cleanly on
-Ctrl+C, and preserves data in the chosen directory. See
+Ctrl+C, and preserves data in the chosen directory. If you already have a
+Phase 1 `backend/.env`, add `COOKIE_SECURE=false` and
+`AUTH_DEV_LOG_TOKENS=true` for local HTTP use. See
 [docs/deployment.md](docs/deployment.md) for details.
 
 ## Development checks
@@ -175,10 +228,18 @@ On macOS/Linux use `.venv/bin/...` instead of `.venv\Scripts\...`.
 | `.\.venv\Scripts\ruff.exe check .` | Lint, import order, bugbears, async/pyupgrade rules. |
 | `.\.venv\Scripts\ruff.exe format --check .` | Formatting matches project style. |
 | `.\.venv\Scripts\mypy.exe app` | Strict static typing of the backend app. |
-| `.\.venv\Scripts\pytest.exe tests/unit -q` | Config, middleware, error, health/readiness unit tests; no database needed. |
-| `$env:TEST_DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\pytest.exe tests/integration -q` | Live PostgreSQL connectivity, `vector` extension, and pgvector cosine query. |
+| `.\.venv\Scripts\pytest.exe tests/unit -q` | Config, middleware, errors, health, security helpers, schemas, dependencies, token delivery, and seed-data unit tests; no database needed (64 tests). |
+| `$env:TEST_DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\pytest.exe tests/integration -q` | Migration round-trip/parity, constraints, FTS/vector queries, auth/session/verification/reset, CSRF/origin, rate limits, profiles, taxonomy/seed, CLI (38 tests). |
+| `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\alembic.exe upgrade head` | Applies the schema migration. |
+| `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\alembic.exe check` | Fails if ORM metadata and migrated schema differ. |
+| `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\alembic.exe downgrade base` | Reverses the schema migration (then re-run `upgrade head`). |
 | `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\python.exe -m app.cli check-db` | CLI readiness JSON; exit code 0 only when database and pgvector are ready. |
+| `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\python.exe -m app.cli seed-taxonomy` | Idempotent canonical taxonomy seed; prints JSON counts. |
 | `.\.venv\Scripts\python.exe -m app.worker` | Worker starts and logs heartbeat with DB/pgvector state (Ctrl+C to stop). |
+
+Integration tests require a dedicated migrated database (CI uses
+`projectscout` on `pgvector/pgvector:pg16`); they clear dynamic tables between
+tests and create/drop temporary databases to test migration round-trips.
 
 Run frontend commands from `frontend/`:
 
@@ -202,56 +263,74 @@ switches to install locked backend/frontend dependencies.
 `frontend/.env.local` (or the Vercel environment) before `npm run build`, and
 rebuild after changing it.
 
-## Implemented Phase 1 API
+## Implemented API
 
 | Method | Path | Result |
 | --- | --- | --- |
 | `GET` | `/api/v1/health` (alias `/health`) | `200` with `status`, `service`, `version`, `environment`. |
 | `GET` | `/api/v1/ready` (alias `/ready`) | `200` when PostgreSQL and the `vector` extension are ready; otherwise `503` with `status: "not_ready"`, check states, and `detail` (`database_unavailable` or `pgvector_missing`). |
+| `POST` | `/api/v1/auth/register` | `202` generic message; creates an account when the email is available. Anti-enumeration and rate limited. |
+| `POST` | `/api/v1/auth/login` | `200` user + session metadata and sets `projectscout_session` (`HttpOnly`) and `projectscout_csrf` cookies. |
+| `POST` | `/api/v1/auth/logout` | `204`; requires session + CSRF header, revokes the session, clears cookies. |
+| `GET` | `/api/v1/auth/session` | `200` current user/session metadata; `401` when unauthenticated/expired/revoked. |
+| `POST` | `/api/v1/auth/verify-email` | `200` `{"status": "verified", "verified_at": ...}`; `400 INVALID_TOKEN` for unusable tokens. |
+| `POST` | `/api/v1/auth/password-reset/request` | `202` generic message; rotates/creates a reset token through the delivery adapter. |
+| `POST` | `/api/v1/auth/password-reset/confirm` | `200` `{"status": "password_reset"}`; revokes all sessions; `400 INVALID_TOKEN` for unusable tokens. |
+| `GET` | `/api/v1/taxonomies` | Seeded branches (with specializations/domains), domains, categories, skills, and constraint options. |
+| `GET` | `/api/v1/branches` | Ordered branch list with specializations and domains. |
+| `GET` | `/api/v1/me/profile` | Authenticated overview `{profile, skills, domains}`. |
+| `PUT` | `/api/v1/me/profile` | Partial profile upsert; branch/specialization consistency validation. |
+| `PUT` | `/api/v1/me/skills` | Replaces skill selections (up to 50) with proficiency. |
+| `PUT` | `/api/v1/me/domains` | Replaces domain interests (up to 30). |
 | `GET` | `/docs`, `/openapi.json` | Interactive docs and versioned OpenAPI schema (root aliases hidden). |
 
-Errors use `{"error": {"code", "message", "request_id", "details"?}}` and
-responses include `X-Request-ID`. Full conventions and planned routes are in
-[docs/api.md](docs/api.md).
+Errors use `{"error": {"code", "message", "request_id", "details"?}}`, include
+`X-Request-ID`, and rate-limit responses add `Retry-After`. Auth mutations
+require an allowed `Origin`; authenticated mutations require `X-CSRF-Token`.
+Full contracts and planned routes are in [docs/api.md](docs/api.md).
 
 ## Configuration
 
 | File | Purpose |
 | --- | --- |
-| [`.env.example`](.env.example) | Compose defaults: PostgreSQL credentials/database/ports and API port. Copy to `.env`. Local development only. |
-| [`backend/.env.example`](backend/.env.example) | `APP_ENV`, `DEBUG`, `LOG_LEVEL`, `DATABASE_URL`, `CORS_ORIGINS`. |
+| [`.env.example`](.env.example) | Compose defaults: PostgreSQL credentials/database/ports, API port, and local auth flags `COOKIE_SECURE=false`, `AUTH_DEV_LOG_TOKENS=true`. Copy to `.env`. Local development only. |
+| [`backend/.env.example`](backend/.env.example) | `APP_ENV`, `DEBUG`, `LOG_LEVEL`, `DATABASE_URL`, `CORS_ORIGINS`, session/token TTLs, `COOKIE_SECURE`, `AUTH_DEV_LOG_TOKENS`, `TRUSTED_PROXY_HOPS`, and rate-limit settings. |
 | [`frontend/.env.example`](frontend/.env.example) | Server-only `BACKEND_URL`. Never prefix with `NEXT_PUBLIC_`. |
 
 `.env` and `.env.local` files are gitignored. Do not commit real credentials or
-API keys; later phases add only placeholder entries to example files.
+API keys; later phases add only placeholder entries to example files. Production
+configuration refuses `AUTH_DEV_LOG_TOKENS=true` and `COOKIE_SECURE=false`.
 
 ## Documentation
 
 - [Phase 0 plan](docs/phase-0-plan.md) — approved scope, architecture summary,
   roadmap, risks, and approval record.
 - [Architecture](docs/architecture.md) — system boundaries, request lifecycle,
-  runtime topology, and Phase 1 boundaries.
-- [Database design](docs/database.md) — planned 30-table schema, provenance
-  rules, indexes, and vector/FTS plan.
-- [API design](docs/api.md) — implemented Phase 1 endpoints and planned routes.
+  runtime topology, backend modules, configuration, and Phase 2 boundaries.
+- [Database design](docs/database.md) — implemented 30-table schema, enums,
+  constraints, indexes, seed data, provenance, and lifecycle notes.
+- [API design](docs/api.md) — implemented system/auth/taxonomy/profile
+  contracts and planned later-phase routes.
 - [AI/ML methodology](docs/ai-ml-methodology.md) — embeddings, hybrid RRF
   retrieval, ranking weights, enrichment, AI provider interface, and grounding.
-- [Evaluation](docs/evaluation.md) — test layers, retrieval/ranking metrics, AI
-  grounding and prompt-injection evaluation.
-- [Security](docs/security.md) — implemented Phase 1 controls and planned auth,
-  API, connector, and AI safeguards.
-- [Deployment](docs/deployment.md) — local Compose, Docker-less fallback, and
-  production direction.
-- [Progress](docs/progress.md) — Phase 1 checklist, verification evidence,
-  environment limitation, and next gate.
+- [Evaluation](docs/evaluation.md) — test layers through Phase 2, retrieval and
+  ranking metrics, AI grounding and prompt-injection evaluation.
+- [Security](docs/security.md) — implemented foundation/auth/session/CSRF/rate
+  limit controls, limitations, and planned API/connector/AI safeguards.
+- [Deployment](docs/deployment.md) — local Compose (with `migrate` service),
+  Docker-less fallback, environment variables, and production direction.
+- [Progress](docs/progress.md) — Phase 2 checklist, verification evidence,
+  environment limitations, and next gate. Phase 1 record:
+  [docs/phase-1-progress.md](docs/phase-1-progress.md).
 - Mermaid sources: [`docs/diagrams/`](docs/diagrams/).
 
 ## Roadmap
 
-Phase 1 (foundation) is complete with the Docker runtime caveat documented
-above. **Phase 2 (backend foundation: models, migrations, auth) has not
-started** and awaits approval after Phase 1 review. The full 11-phase roadmap
-and estimated 8–12 week solo timeline are in
+Phase 1 (foundation) and Phase 2 (backend foundation: models, migrations, auth,
+profile/taxonomy services, rate limits) are complete with the Docker runtime
+caveat documented in [docs/progress.md](docs/progress.md). **Phase 3 (frontend
+foundation) has not started** and awaits user approval. The full 11-phase
+roadmap and estimated 8–12 week solo timeline are in
 [docs/phase-0-plan.md](docs/phase-0-plan.md).
 
 ## Product rules

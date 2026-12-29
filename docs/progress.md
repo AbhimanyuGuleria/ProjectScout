@@ -1,145 +1,227 @@
-# Phase 1 Progress and Verification
+# Phase 2 Progress and Verification
 
 **Date:** 2026-12-29
-**Phase:** 1 — Repository/environment foundation
-**Status:** Complete for implementation and local readiness; Compose runtime
-execution is the single documented environment-limited gap (Docker absent on the
-verification machine).
+**Phase:** 2 — Backend foundation
+**Status:** Complete for code, migrations, tests, and documentation. Compose
+runtime/image build and email delivery remain documented environment/scope
+limits. Phase 3 has **not** started and awaits user approval.
 
-Phase 2 has **not** started.
+Phase 1 is archived in [phase-1-progress.md](phase-1-progress.md) (commit
+`a05f53c`).
 
 ## 1. Deliverables Checklist
 
-- [x] Git repository initialized on `main`; `.gitignore`, `.editorconfig`, root
-      `.env.example`, and README.
-- [x] FastAPI application foundation: settings, structured logging, request IDs,
-      CORS allowlist, uniform error envelope, sanitized unhandled errors, app
-      factory, versioned router.
-- [x] Liveness and readiness endpoints: `/health`, `/ready`, `/api/v1/health`,
-      `/api/v1/ready`; readiness verifies PostgreSQL connectivity and the
-      `vector` extension.
-- [x] Operational CLI: `python -m app.cli check-db`.
-- [x] Worker skeleton: `python -m app.worker` logs startup, honest
-      “no job handlers yet” notice, and DB/pgvector heartbeat. Job loop is
-      intentionally Phase 2/4.
-- [x] Backend tests: config, request ID validation/echo, error envelope,
-      CORS, sanitized exceptions, OpenAPI, readiness states; integration tests
-      for PostgreSQL/pgvector and cosine query.
-- [x] Backend packaging: Python 3.12, `pyproject.toml`, `uv.lock`, optional
-      `dev` and `localdb` extras, non-root `Dockerfile`, `.dockerignore`.
-- [x] Next.js 16 / React 19 / TypeScript / Tailwind 4 foundation with
-      server-only `BACKEND_URL`, `/api/v1/*` rewrite, live Phase 1 status page,
-      functional refresh control, icon, metadata, and responsive layout.
-- [x] PostgreSQL + pgvector Compose stack (`db`, `api`, `worker`), named volume,
-      health checks, init script enabling `vector`.
-- [x] GitHub Actions CI skeleton: backend lint/format/types/unit/integration
-      with `pgvector/pgvector:pg16`, frontend lint/types/build, Compose config
-      validation.
-- [x] Developer scripts: `scripts/dev_bootstrap.ps1` and optional
-      `scripts/local_db.py` (pgserver fallback).
-- [x] Documentation: approved plan, architecture, database, API, AI/ML,
-      evaluation, security, deployment, 4 Mermaid diagrams, progress.
-- [ ] Compose runtime (`docker compose up --build`) on a Docker-capable host —
-      **not verified on this machine** because Docker CLI/daemon is absent.
-      Compose YAML parsed successfully; CI includes `docker compose config --quiet`.
-      Follow-up: run Compose once on Docker Desktop/WSL2 or let CI/deployment
-      verify image pulls, health checks, and DB volume initialization.
+- [x] **Dependencies:** Alembic as a runtime dependency; `argon2-cffi`,
+      `email-validator`, and `pgvector` added; `dev` extra includes `httpx`;
+      `backend/uv.lock` updated (56 packages resolved).
+- [x] **SQLAlchemy models:** all 30 tables across
+      `identity`, `taxonomy`, `projects`, `personalization`, and `operations`
+      model modules; shared naming convention, UUID/timestamp mixins,
+      `StrEnum` vocabularies stored as `VARCHAR` with generated `CHECK`
+      constraints.
+- [x] **Alembic migrations:** async environment (`backend/alembic/env.py`) and
+      reversible revision `0001_initial_schema` creating all 30 tables,
+      35 `CHECK` constraints, HNSW cosine index on
+      `project_embeddings.embedding`, GIN index on generated
+      `projects.search_vector`, hash index on `project_sources.source_url`, and
+      supporting unique/foreign-key/index definitions. No tables are created at
+      application startup.
+- [x] **Taxonomy seed:** canonical definitions in `app/db/seed_data.py`,
+      idempotent `seed_taxonomy` in `app/db/seed.py`, and
+      `python -m app.cli seed-taxonomy` CLI. Seeds 8 academic branches,
+      34 specializations, 29 domains, 8 categories, 60 skills, 53
+      branch-domain mappings, and 96 specialization-domain mappings.
+- [x] **Security helpers:** Argon2id password hashing (`t=3`, `m=65536 KiB`,
+      `p=4`), constant-time verification wrapper, rehash support, opaque 256-bit
+      token generation, SHA-256 token/identifier hashing, and auth cookie
+      helpers.
+- [x] **Token delivery seam:** `NoopTokenDelivery` default,
+      `LoggingTokenDelivery` for non-production development, and configurable
+      production guards (`AUTH_DEV_LOG_TOKENS=true` and `COOKIE_SECURE=false`
+      are both refused when `APP_ENV=production`). No email provider yet.
+- [x] **Auth/session service and endpoints:** anti-enumeration registration
+      (202 generic), login (Argon2id + dummy hash timing + rehash + session
+      cookies), logout revocation, session lookup with sliding idle / fixed
+      absolute expiry, single-use email verification, generic password-reset
+      request, and reset confirmation that revokes all sessions.
+- [x] **CSRF and origin enforcement:** `X-CSRF-Token` must match the
+      `projectscout_csrf` cookie and the active session's stored CSRF hash for
+      authenticated mutations; auth mutations and CSRF-protected routes reject
+      disallowed `Origin` values and `Sec-Fetch-Site: cross-site`.
+- [x] **Rate limits:** PostgreSQL `rate_limit_counters` fixed-window limiter for
+      register/login/verify/reset flows with hashed IP/account bucket keys,
+      committed increments, `429 RATE_LIMITED`, `Retry-After`, and
+      `details.retry_after_seconds`; configurable `TRUSTED_PROXY_HOPS`.
+- [x] **Taxonomy/profile services and endpoints:** public
+      `GET /api/v1/taxonomies` and `GET /api/v1/branches`; authenticated
+      `GET/PUT /api/v1/me/profile`, `PUT /api/v1/me/skills`,
+      `PUT /api/v1/me/domains` with partial updates, branch/specialization
+      consistency (auto-clear on branch change), validation, and per-user
+      scoping.
+- [x] **Tests:** 64 backend unit tests and 38 PostgreSQL integration tests
+      covering migrations, schema constraints/FTS/pgvector, auth/session/token
+      flows, CSRF/origin, rate limits, profiles, taxonomy, seed idempotency,
+      and CLI.
+- [x] **Infrastructure:** Compose `migrate` one-shot service
+      (`alembic upgrade head && python -m app.cli seed-taxonomy`) with `api`
+      and `worker` depending on its successful completion; backend `Dockerfile`
+      copies `alembic.ini` and `alembic/`; `.env.example` and
+      `backend/.env.example` document Phase 2 settings; `dev_bootstrap.ps1`
+      next-step text updated.
+- [x] **Documentation:** [database.md](database.md), [api.md](api.md),
+      [security.md](security.md), [architecture.md](architecture.md),
+      [deployment.md](deployment.md), [evaluation.md](evaluation.md),
+      [phase-0-plan.md](phase-0-plan.md), `README.md`, and
+      `backend/README.md` updated to separate implemented Phase 2 behavior from
+      later-phase plans.
+- [ ] **Compose runtime and image build** on a Docker-capable host — **not
+      verified locally** because Docker CLI/daemon is absent. See
+      [Section 4](#4-environment-limitations).
+- [ ] **Email delivery provider** — out of Phase 2 scope; production email
+      verification and password reset cannot reach users until an adapter is
+      added.
 
 ## 2. Environment Used
 
 | Item | Value |
 | --- | --- |
 | OS / shell | Windows, PowerShell |
-| Node / npm | Node `v26.3.1`, npm `11.16.0` |
-| Python tooling | Global Python 3.13.5; `uv 0.14.0` via `python -m uv`; project venv Python **3.12.16** |
-| Backend dependencies | 49 packages resolved in `backend/uv.lock`; dev extras + `pgserver 0.1.4` for local DB |
-| Docker | **Not installed**; WSL2 Ubuntu existed without Docker, sudo unavailable; Docker Desktop not present |
-| Local DB fallback | `pgserver 0.1.4` bundling **PostgreSQL 16.2** with **pgvector 0.6.2** (data directories placed on D: because C: had ~20 MB free before cache cleanup) |
-| Browser verification | Headless Chrome against built Next.js server |
-
-C: drive cleanup note: npm, pip, and uv caches were cleared to free space
-(bringing free space to roughly 3.8 GB) before initializing local PostgreSQL.
+| Backend | `.venv` Python **3.12.16**; `uv 0.14.0` via `python -m uv`; 56 packages resolved |
+| Local database | `pgserver 0.1.4` (optional `localdb` extra) bundling **PostgreSQL 16.2** with **pgvector 0.6.2**, data directory under `D:\Temp` to conserve C: space |
+| Docker | **Not installed** (no Compose runtime or image build) |
+| Frontend re-check | Node `v26.3.1`, npm `11.16.0` (existing Phase 1 app, unchanged) |
 
 ## 3. Verification Results
 
-### Backend
+### Backend static checks and tests
 
 | Check | Result |
 | --- | --- |
-| `python -m uv lock --check` | PASS — lockfile up to date, 49 packages resolved. |
-| `python -m uv sync --locked --extra dev --dry-run` | PASS — locked environment consistent (would remove `localdb` packages and reinstall the project package). |
+| `python -m uv lock --check` (from `backend/`) | PASS — lockfile up to date (56 packages resolved, exit 0). |
 | `.\.venv\Scripts\ruff.exe check .` | PASS — all checks passed. |
-| `.\.venv\Scripts\ruff.exe format --check .` | PASS — 28 files already formatted. |
-| `.\.venv\Scripts\mypy.exe app` | PASS — no issues in 20 source files (strict mode). |
-| `.\.venv\Scripts\pytest.exe tests/unit -q` | PASS — **24 passed**. |
-| `TEST_DATABASE_URL=... .\.venv\Scripts\pytest.exe tests/integration -q` | PASS — **2 passed** against PostgreSQL 16.2 + pgvector 0.6.2: readiness reports extension; `<=>` cosine nearest-neighbor query returns expected row. |
-| `DATABASE_URL=... python -m app.cli check-db` | PASS — `{"database": "ok", "pgvector": "ok", "pgvector_version": "0.6.2", "error": null}`, exit 0. |
-| `DATABASE_URL=... python -m app.worker` | PASS — started, emitted `worker.job_loop_pending` (no handlers yet) and `worker.heartbeat database=ok pgvector_version=0.6.2`; remained alive until stopped. |
-| `uvicorn app.main:app --host 127.0.0.1 --port 8000` + direct `GET /api/v1/ready` | PASS — HTTP 200 `{"status":"ready","checks":{"database":"ok","pgvector":"ok"},"pgvector_version":"0.6.2","detail":null}`. |
-| Stop PostgreSQL, then direct `GET /api/v1/ready` | PASS — HTTP 503 `{"status":"not_ready",...,"detail":"database_unavailable"}`. |
+| `.\.venv\Scripts\ruff.exe format --check .` | PASS — 65 files already formatted. |
+| `.\.venv\Scripts\mypy.exe app` | PASS — no issues in 42 source files (strict). |
+| `.\.venv\Scripts\python.exe -m pytest tests\unit -q` | PASS — **64 passed** in 9.87 s, no database required. |
+| `TEST_DATABASE_URL=... python -m pytest tests\integration -q` | PASS — **38 passed** in 73.02 s against live PostgreSQL 16.2 + pgvector 0.6.2. |
 
-### Frontend
+Integration coverage includes:
+
+- **Migrations/schema:** upgrade → downgrade to base → upgrade on an isolated
+  temporary database; all 30 tables plus `alembic_version`; `CHECK`/unique/range
+  enforcement; generated English `tsvector` query; `vector(384)` insert and
+  cosine query; model/migration parity.
+- **Auth/session/tokens:** generic 202 registration; duplicate registration
+  without token issuance; login before verification; hardened cookie flags and
+  hashed session/CSRF storage; uniform login failures; rehash of outdated
+  password hashes; logout revocation and cookie clearing; email verification
+  single-use/expiry/wrong-type and sibling-token consumption; reset request
+  generic response/rotation/weak-password/enforcement and session revocation;
+  sliding idle expiry and fixed absolute expiry; disabled-user rejection.
+- **CSRF/origin:** missing, mismatched, or forged CSRF tokens rejected on every
+  authenticated mutation; disallowed `Origin` and `Sec-Fetch-Site: cross-site`
+  rejected; CORS preflight allows `X-CSRF-Token` only for configured origins.
+- **Rate limits:** per-account login limit and account isolation; register IP
+  limit with persisted counters, `Retry-After`, and counter commit on blocked
+  requests; password-reset per-account limit; verify-email IP limit applied
+  before token validation; disable switch; trusted proxy hop resolution.
+- **Profiles/taxonomy:** empty overview; full/partial updates and explicit-null
+  clearing; branch-change specialization auto-clear; unknown/mismatched
+  taxonomy rejections without partial writes; skills/domains replacement,
+  ordering, limits, clearing, and cross-user isolation; public taxonomy counts
+  and ordering; branch endpoint parity; seed rerun preserving IDs and restoring
+  modified names/missing mappings; CLI JSON output.
+
+### Live database and CLI checks
 
 | Check | Result |
 | --- | --- |
-| `npm run lint` | PASS — no ESLint errors. |
-| `npm run typecheck` (`next typegen && tsc --noEmit`) | PASS — no TypeScript errors, including on a clean `.next` directory. |
-| `npm run build` | PASS — Next.js 16.5.3 (Turbopack, Cache Components enabled); `/` prerendered as static content. |
-| `npm run start` on `127.0.0.1:3000` with compiled default `BACKEND_URL` | PASS — server ready. |
-| `GET http://127.0.0.1:3000/api/v1/health` with `X-Request-ID: verify-proxy-1` | PASS — 200, header echoed by FastAPI through the proxy; body `ProjectScout API`, `0.1.0`, `development`. |
-| `GET http://127.0.0.1:3000/api/v1/ready` (DB up) | PASS — 200 forwarded from FastAPI with pgvector `0.6.2`. |
-| `GET http://127.0.0.1:3000/api/v1/does-not-exist` | PASS — 404 through proxy with `NOT_FOUND` error envelope and request ID. |
-| `GET http://127.0.0.1:3000/api/v1/ready` (PostgreSQL stopped) | PASS — 503 forwarded with `database_unavailable`. |
-| Headless Chrome render, DB up | PASS — page title/copy/status card rendered; live states showed Web application Operational, API service Operational (`v0.1.0 · development`), PostgreSQL + pgvector Operational (`pgvector 0.6.2`), and “Last checked at …”. |
-| Headless Chrome render, PostgreSQL stopped | PASS — status card showed Web application Operational, API service Operational, PostgreSQL + pgvector **Degraded** with “PostgreSQL is unreachable from the API.” and `HTTP 503 · database_unavailable`. |
+| `DATABASE_URL=... alembic current` | PASS — `0001_initial_schema (head)`. |
+| `DATABASE_URL=... alembic check` | PASS — `No new upgrade operations detected.` (exit 0). |
+| Catalog inspection | 31 base tables (30 application + `alembic_version`), 35 `CHECK` constraints. |
+| `DATABASE_URL=... python -m app.cli check-db` | PASS — `{"database": "ok", "pgvector": "ok", "pgvector_version": "0.6.2", "error": null}`. |
+| `DATABASE_URL=... python -m app.cli seed-taxonomy` (run twice) | PASS — both runs printed identical counts: `branches=8, specializations=34, domains=29, categories=8, skills=60, branch_domains=53, specialization_domains=96`. |
 
-### Infrastructure and scripts
+### Real HTTP smoke test (Uvicorn + pgserver)
+
+Started `uvicorn app.main:app` on `127.0.0.1:8765` with `APP_ENV=development`,
+`COOKIE_SECURE=false`, `AUTH_DEV_LOG_TOKENS=true`, and the local database URL,
+then exercised the network path with an HTTP client:
+
+| Step | Result |
+| --- | --- |
+| `GET /api/v1/health`, `/api/v1/ready`, `/api/v1/taxonomies` | `200`, `ready` with pgvector `0.6.2`, 8 branches. |
+| `POST /api/v1/auth/register` with allowed `Origin` | `202`, generic message; no token in response body; API log emitted `auth.dev_token_issued` and `auth.registered`. |
+| `POST /api/v1/auth/login` with same account | `200`; two `Set-Cookie` headers — `projectscout_session` `HttpOnly` + `SameSite=lax`, `projectscout_csrf` JS-readable; no token in JSON. |
+| `GET /api/v1/auth/session` | `200` with matching user. |
+| `PUT /api/v1/me/profile` without CSRF header | `403`. |
+| `PUT /api/v1/me/profile` with CSRF header, selected branch/specialization, goals, weekly hours | `200`; trimmed goals and matching specialization returned. |
+| `POST /api/v1/auth/logout` with CSRF header | `204`. |
+| `GET /api/v1/auth/session` after logout | `401`. |
+
+The smoke-created user was removed by the subsequent integration-suite cleanup
+(final `users=0`).
+
+### Frontend, infrastructure, and configuration
 
 | Check | Result |
 | --- | --- |
-| `docker-compose.yml` YAML parse | PASS — valid YAML mapping (not a Compose runtime test). |
-| `.github/workflows/ci.yml` YAML parse | PASS — valid YAML mapping. GitHub Actions execution is not yet observed because no remote/run exists. |
-| `scripts/dev_bootstrap.ps1` | PASS — PowerShell parser found no syntax errors; `-SkipBackend -SkipFrontend` executed, created env files from examples, and printed next steps. Full dependency reinstall branches were not re-run end to end (backend install and initial frontend install were performed directly); they invoke `python -m uv sync --locked --extra dev` and `npm ci`. |
-| `scripts/local_db.py` | PASS — started pgserver in a temp data directory, printed asyncpg URL, accepted asyncpg query showing `vector=0.6.2`, stopped gracefully on control signal (`rc=0`), closed port, and preserved the data directory. |
-| Secret scan by construction | PASS — only `.env.example` placeholders/defaults are tracked; generated `.env` files are gitignored; no API keys exist. |
+| `frontend`: `npm run lint`, `npm run typecheck`, `npm run build` | PASS — no frontend source changed in Phase 2; Next.js 16.5.3 production build succeeds. The UI is still the Phase 1 live status page. |
+| `docker-compose.yml` and `.github/workflows/ci.yml` YAML parse | PASS — Compose services `api`, `db`, `migrate`, `worker`; workflow jobs `backend`, `compose`, `frontend`. Syntax/parse only, not Compose execution. |
+| `scripts/dev_bootstrap.ps1` PowerShell parser check | PASS — no parse errors after updating next-step guidance. |
+| Production configuration guards | Unit tests pass: `AUTH_DEV_LOG_TOKENS=true` and `COOKIE_SECURE=false` each raise validation errors when `APP_ENV=production`; idle TTL above absolute TTL rejected; rate limits must be positive; trusted proxy hops bounded `0..5`. |
 
-### Compose runtime limitation
+## 4. Environment Limitations
 
-This machine has no Docker CLI or daemon. Therefore the following were **not**
-executed locally:
+- **Docker is absent on the verification machine.** Therefore these were not
+  executed locally: `docker compose up --build`, backend image build, pulling
+  `pgvector/pgvector:pg16`, the `migrate` service inside a container, container
+  health checks, volume initialization, and containerized API/worker startup.
+  Compose YAML was parsed and reviewed; `api`/`worker` depend on `migrate`
+  completing successfully, and CI includes `docker compose config --quiet`.
+  Run `docker compose up --build` on a Docker-capable host and check
+  `docker compose logs migrate` before relying on the Compose path.
+- **GitHub Actions has not been observed running** (no remote/push in this
+  environment); the workflow YAML parses and its backend commands match the
+  local commands above. Integration tests create/drop temporary databases and
+  require a database user with `CREATEDB` (the `pgvector/pgvector:pg16` service
+  superuser has it).
+- **Different local PostgreSQL build:** verification used bundled PostgreSQL
+  16.2 / pgvector 0.6.2 rather than the `pgvector/pgvector:pg16` image. Schema,
+  extension, and vector-index behavior are exercised on a real PostgreSQL 16 +
+  pgvector server, but the exact image is unverified locally.
+- **No email provider:** `NoopTokenDelivery` is the production default, so
+  verification and reset tokens are discarded unless an email adapter is added
+  later. `AUTH_DEV_LOG_TOKENS=true` is local-development-only and refused in
+  production.
+- **No retention cleanup:** expired sessions/tokens and old rate-limit rows
+  remain in the database until a cleanup job is added; expiry is enforced on
+  every use.
+- **Frontend scope:** no auth/profile UI, API client CSRF handling, or browser
+  verification of auth journeys exists yet (Phase 3). The Phase 1 status page
+  remains the only UI.
 
-- `docker compose up --build`
-- pulling `pgvector/pgvector:pg16`
-- container health checks for `db` and `api`
-- named volume initialization with `infra/postgres/init/001_extensions.sql`
-- worker container startup
+## 5. Bugs and Adjustments Made During Verification
 
-These remain the only Phase 1 items not proven by execution. The SQL init file
-(`CREATE EXTENSION IF NOT EXISTS vector;`), backend Dockerfile, Compose topology,
-and health-check commands were reviewed; CI includes `docker compose config --quiet`,
-and the API/DB/pgvector behavior was verified against a real local PostgreSQL 16
-+ pgvector instance. Run `docker compose up --build` on a Docker Desktop/WSL2 host
-before depending on the Compose path.
+- The token-delivery unit test initially captured no `INFO` event because the
+  test logging configuration filters lower levels at the structlog wrapper;
+  fixed by temporarily using an unfiltered bound-logger wrapper around the
+  capture, keeping application logging unchanged.
+- The migration integration test initially used nested transactions when
+  checking that invalid SQL statements fail; replaced with explicit
+  `async with engine.begin()` blocks so PostgreSQL transaction-abort behavior is
+  exercised correctly.
+- Integration cleanup using `TRUNCATE` took roughly three seconds per call on
+  the Windows `pgserver` instance; switched to cascading `DELETE` helpers
+  (`clear_dynamic_tables`), keeping tests fast and isolated.
+- Added the missing production guard refusing `COOKIE_SECURE=false` when
+  `APP_ENV=production` (with unit coverage) to match the security documentation.
+- Updated stale Phase 1 wording in `app/worker.py` and the migration docstring
+  so they describe Phase 2 schema/taxonomy work accurately.
 
-## 4. Bugs Found and Fixed During Verification
+## 6. Phase 3 Entry Gate
 
-- Pydantic-settings tried to JSON-decode `CORS_ORIGINS` before the field
-  validator saw comma-separated values; fixed with `Annotated[list[str], NoDecode]`
-  plus explicit JSON/comma parsing and malformed JSON rejection test.
-- `pgcrypto` and `citext` were removed from the Phase 1 extension script because
-  the fallback pgserver build did not ship their control files, and PostgreSQL 16
-  provides `gen_random_uuid()` natively; only `vector` is required by design.
-- Initial local integration test used nested transactions incorrectly; simplified
-  to a single connection transaction that creates a temporary `vector(3)` table,
-  inserts vectors, and asserts the nearest cosine neighbor.
-- pytest-asyncio default fixture loop scope warning was resolved by setting
-  `asyncio_default_fixture_loop_scope = "function"`.
-- Ruff SIM105/I001 findings were fixed (`contextlib.suppress`, import sorting).
-
-## 5. Phase 2 Entry Gate
-
-Phase 2 (backend foundation: SQLAlchemy models, Alembic migrations, auth,
-profile/taxonomy services) must wait for user review of Phase 1. When approved,
-start from the approved 30-table schema in [database.md](database.md) and the
-planned API surface in [api.md](api.md), add migrations first, and preserve the
-provenance/AI-output rules.
+Phase 3 (frontend foundation: design system, real auth/profile screens against
+the implemented API, app shell, typed API client with cookie/CSRF handling, and
+honest loading/empty/error states) **must not start until the user approves
+it**. The Phase 2 API contracts in [api.md](api.md) and security rules in
+[security.md](security.md) are the reference for that work.

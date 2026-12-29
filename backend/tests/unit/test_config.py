@@ -70,3 +70,45 @@ def test_environment_variables_are_loaded(monkeypatch: pytest.MonkeyPatch) -> No
     assert settings.database_url == "postgresql+asyncpg://envuser:envpass@db:5432/envdb"
     assert settings.cors_origins == ["https://app.example.com"]
     assert settings.app_env == "production"
+
+
+def test_auth_security_defaults() -> None:
+    settings = build_test_settings()
+
+    assert settings.cookie_secure is True
+    assert settings.session_idle_ttl_seconds == 7 * 24 * 60 * 60
+    assert settings.session_absolute_ttl_seconds == 30 * 24 * 60 * 60
+    assert settings.auth_dev_log_tokens is False
+    assert settings.trusted_proxy_hops == 0
+    assert settings.rate_limit_enabled is True
+
+
+def test_idle_ttl_cannot_exceed_absolute_ttl() -> None:
+    with pytest.raises(ValidationError, match="SESSION_IDLE_TTL_SECONDS"):
+        build_test_settings(session_idle_ttl_seconds=7200, session_absolute_ttl_seconds=3600)
+
+
+def test_dev_token_logging_is_refused_in_production() -> None:
+    with pytest.raises(ValidationError, match="AUTH_DEV_LOG_TOKENS"):
+        build_test_settings(app_env="production", auth_dev_log_tokens=True)
+    assert build_test_settings(app_env="test", auth_dev_log_tokens=True).auth_dev_log_tokens is True
+
+
+def test_insecure_cookies_are_refused_in_production() -> None:
+    with pytest.raises(ValidationError, match="COOKIE_SECURE"):
+        build_test_settings(app_env="production", cookie_secure=False)
+    assert build_test_settings(app_env="test", cookie_secure=False).cookie_secure is False
+    assert build_test_settings(app_env="production").cookie_secure is True
+
+
+@pytest.mark.parametrize("hops", [-1, 6])
+def test_trusted_proxy_hops_is_bounded(hops: int) -> None:
+    with pytest.raises(ValidationError):
+        build_test_settings(trusted_proxy_hops=hops)
+
+
+def test_rate_limit_limits_must_be_positive() -> None:
+    with pytest.raises(ValidationError):
+        build_test_settings(login_rate_limit_account=0)
+    with pytest.raises(ValidationError):
+        build_test_settings(auth_rate_limit_window_seconds=0)

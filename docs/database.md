@@ -1,7 +1,9 @@
 # Database Design
 
-**Status:** Design baseline. Phase 1 installs only the `vector` extension and
-verifies connectivity. Tables and migrations are Phase 2 work.
+**Status:** Implemented in Phase 2. The initial Alembic revision
+(`0001_initial_schema`) creates all 30 application tables, constraints, and
+indexes; the canonical taxonomy is seeded by `python -m app.cli seed-taxonomy`.
+Future schema changes must use new reversible Alembic revisions.
 
 ## 1. Platform and Conventions
 
@@ -10,17 +12,36 @@ verifies connectivity. Tables and migrations are Phase 2 work.
 - **Vector size:** `vector(384)` for `BAAI/bge-small-en-v1.5`.
 - **Extension initialization:** `infra/postgres/init/001_extensions.sql` runs
   once on a fresh Docker volume and executes
-  `CREATE EXTENSION IF NOT EXISTS vector;`.
+  `CREATE EXTENSION IF NOT EXISTS vector;`. The optional `scripts/local_db.py`
+  helper creates the same extension for the Docker-less fallback. Migrations
+  require the extension to exist before upgrading.
+- **Migration tooling:** Alembic with an async SQLAlchemy environment
+  (`backend/alembic/env.py`). `DATABASE_URL` is read through application
+  settings; `alembic.ini` contains no credentials. Revision
+  `0001_initial_schema` is reversible (`alembic downgrade base` /
+  `alembic upgrade head`) and matches the ORM metadata (`alembic check`).
+  Tables are never created automatically at application startup.
+- **ORM:** SQLAlchemy 2.x declarative models grouped in `backend/app/models/`
+  (`identity`, `taxonomy`, `projects`, `personalization`, `operations`) with a
+  shared naming convention in `app/db/base.py`.
 - **Primary keys:** UUIDs generated with PostgreSQL 16's built-in
   `gen_random_uuid()`; the `pgcrypto` extension is not required.
 - **Timestamps:** `timestamptz` in UTC. Source records also retain the
-  source-reported update time separately from `retrieved_at`.
-- **Case-insensitive identifiers:** enforce with normalized columns or unique
-  indexes on `lower(...)` as needed; avoid a `citext` dependency.
-- **JSON:** reserved for raw source payloads and flexible metadata, validated
-  at the application boundary with Pydantic.
-- **Migrations:** Alembic from Phase 2 onward. Schema changes must be reversible
-  and reviewed through migrations, not automatic table creation at startup.
+  source-reported update time separately from `retrieved_at`. `updated_at` is
+  maintained by the ORM on updates.
+- **Controlled vocabularies:** Python `StrEnum` values are stored as
+  `VARCHAR` columns with generated `CHECK` constraints
+  (`native_enum=False, create_constraint=True`) instead of native PostgreSQL
+  enum types, so adding or changing values stays a normal reversible migration.
+- **Case-insensitive identifiers:** normalized columns plus unique constraints
+  (for example `users.email` is stored lowercase and guarded by
+  `CHECK (email = lower(email))`); no `citext` dependency.
+- **JSON:** `JSONB` is reserved for raw source payloads, flexible metadata,
+  score contributions, generation parameters, and validated structured report
+  content. Request/response boundaries validate shapes with Pydantic.
+- **Constraints:** the initial migration creates 30 application tables (plus
+  `alembic_version`) and 35 `CHECK` constraints, including the enum guards,
+  range checks, and URL-scheme validation.
 
 ## 2. Relationship Overview
 
@@ -64,89 +85,116 @@ erDiagram
     categories ||--o{ project_categories : types
 
     search_queries ||--o{ search_results : returns
-    project_comparisons ||--|{ comparison_projects : contains
+    project_comparisons ||--o{ comparison_projects : contains
 ```
 
 Canonical source file: [`diagrams/er.mmd`](diagrams/er.mmd).
 
-## 3. Planned Tables
+## 3. Implemented Tables
 
 ### Identity and profile
 
-| Table | Purpose |
+| Table | Purpose and implementation notes |
 | --- | --- |
-| `users` | Account identity, normalized email, password hash, status, timestamps. |
-| `auth_sessions` | Server-side session records backing `HttpOnly` session cookies; stores hashed token/ID, expiry, revocation, and limited client metadata. |
-| `auth_tokens` | Single-use, expiring tokens for email verification, password reset, or similar flows; stored hashed. |
-| `student_profiles` | Academic branch/specialization, study level, goals, and constraints such as preferred difficulty, duration, hardware, and project type. |
-| `user_skills` | Student's self-declared skills and proficiency/evidence status. |
-| `user_domains` | Student's interests or preferred domains. |
+| `users` | Account identity: lowercase unique `email`, Argon2id `password_hash`, `status` (`active`/`disabled`), optional `email_verified_at` and `last_login_at`, timestamps. |
+| `auth_sessions` | Server-side sessions backing the `HttpOnly` cookie: unique SHA-256 `token_hash`, `csrf_token_hash`, optional `user_agent`, hashed `ip_hash`, `created_at`, `last_seen_at`, idle `expires_at`, fixed `absolute_expires_at`, `revoked_at`. Indexed by `(user_id, revoked_at)` and `expires_at`. |
+| `auth_tokens` | Single-use, expiring tokens for `email_verification` and `password_reset`; unique SHA-256 `token_hash`, `expires_at`, `consumed_at`, `created_at`. Indexed by `(user_id, token_type, consumed_at)`. |
+| `student_profiles` | One row per user (`user_id` unique): academic branch/specialization, `study_level`, `learning_goals`, `preferred_difficulty`, `available_duration`, `available_hardware`, `preferred_category_id`, and `weekly_hours` (1–80 when present). Branch and specialization references use `ON DELETE RESTRICT`; the preferred category uses `ON DELETE SET NULL`. |
+| `user_skills` | Composite primary key `(user_id, skill_id)` plus `proficiency` (`beginner`/`intermediate`/`advanced`, default `intermediate`) and timestamps. |
+| `user_domains` | Composite primary key `(user_id, domain_id)` plus `created_at`. |
 
 ### Taxonomy
 
-| Table | Purpose |
+| Table | Purpose and implementation notes |
 | --- | --- |
-| `academic_branches` | Canonical branch names (for example, Computer Science, Electronics). |
-| `specializations` | Sub-branches belonging to an academic branch. |
-| `domains` | Subject/application domains used for profile matching and project classification. |
-| `categories` | Project types (for example, research, application, tooling, benchmark) used in ranking and filtering. |
-| `skills` | Canonical skills/technologies used by students and projects. |
-| `branch_domains` | Many-to-many mapping between branches and relevant domains. |
-| `specialization_domains` | Many-to-many mapping between specializations and relevant domains. |
+| `academic_branches` | Canonical branches with unique `slug` and `name`, optional description, `sort_order`, timestamps. |
+| `specializations` | Belong to a branch (`ON DELETE CASCADE`); unique `(branch_id, slug)` and `(branch_id, name)`; ordered by `(branch_id, sort_order)`. |
+| `domains` | Subject/application domains with unique `slug` and `name`, description, `sort_order`. |
+| `categories` | Project types (for example research, application, tooling) with unique `slug` and `name`, description, `sort_order`. |
+| `skills` | Canonical skills/technologies with unique `slug` and `name`, description, `sort_order`. |
+| `branch_domains` | Composite primary key `(branch_id, domain_id)` mapping branches to relevant domains; CASCADE on either side; indexed by `domain_id`. |
+| `specialization_domains` | Composite primary key `(specialization_id, domain_id)` mapping specializations to relevant domains; indexed by `domain_id`. |
 
 ### Projects and provenance
 
-| Table | Purpose |
+| Table | Purpose and implementation notes |
 | --- | --- |
-| `projects` | Normalized canonical project/paper/dataset record shown to users; holds source facts plus clearly separated derived fields. |
-| `project_sources` | One row per source occurrence: source name, external ID, source URL, `retrieved_at`, source-reported timestamps, attribution metadata, and raw payload. A project may be backed by multiple sources. |
-| `project_embeddings` | Embedding vectors for a project, with model name, dimension, and creation metadata; `vector(384)` for `BAAI/bge-small-en-v1.5`. |
-| `project_technologies` | Project-to-skill/technology links, with derivation method/confidence where inferred. |
-| `project_domains` | Project-to-domain classification, with derivation metadata. |
-| `project_categories` | Project-to-category classification, with derivation metadata. |
+| `projects` | Normalized canonical record. Source facts: `title`, `summary`, `description`, `primary_language`, `license`, `stars_count`, `forks_count`, `source_created_at`, `source_updated_at`, `published_at`. Separate heuristic fields: `difficulty_level`, `estimated_duration`, `hardware_level`, each with a nullable `0..1` confidence, plus `enrichment_method` and `enriched_at`. A generated `search_vector` (`tsvector`) combines `title`, `summary`, and `description` using the `english` configuration and is indexed with GIN. Counts and confidence ranges are checked. |
+| `project_sources` | One row per source occurrence: `project_id` (CASCADE), `source` (`github`/`arxiv`/`huggingface`), `external_id`, `source_url` (checked to start with `http://` or `https://`), `attribution`, `raw_payload`, source timestamps, and non-null `retrieved_at`. Unique `(source, external_id)`; indexed by `project_id`, `retrieved_at`, and a hash index on `source_url`. |
+| `project_embeddings` | `project_id` (CASCADE), `model`, `dimensions` (checked to equal `384`), `embedding vector(384)`, `content_hash`; unique `(project_id, model)`; HNSW index on `embedding` with `vector_cosine_ops`. |
+| `project_technologies` | Composite primary key `(project_id, skill_id)`, `derivation_method`, optional `confidence` (`0..1`), `derived_at`; indexed by `skill_id`. |
+| `project_domains` | Composite primary key `(project_id, domain_id)`, `derivation_method`, optional `confidence` (`0..1`), `derived_at`; indexed by `domain_id`. |
+| `project_categories` | Composite primary key `(project_id, category_id)`, `derivation_method`, optional `confidence` (`0..1`), `derived_at`; indexed by `category_id`. |
 
 ### Search, personalization, and generation
 
-| Table | Purpose |
+| Table | Purpose and implementation notes |
 | --- | --- |
-| `search_queries` | Saved query text, normalized filters/constraints, embedding/model version, and timestamps for each search. |
-| `search_results` | Ranked result rows per query with rank position and stored score contributions for explainability. |
-| `saved_projects` | User bookmarks, unique per user/project. |
-| `project_views` | View history used for dashboard recency and optional signals. |
-| `project_comparisons` | A comparison owned by a user, including request parameters and created time. |
-| `comparison_projects` | Ordered junction table of projects included in a comparison. |
-| `generated_roadmaps` | Evidence-grounded learning roadmaps for a user and target project, including validated structured content, provider/model, status, and version metadata. |
-| `analysis_reports` | Fit/gap/analysis reports for a user and project, including validated structured output, provider/model, and evidence references. |
+| `search_queries` | `user_id` (CASCADE), `query_text`, `filters` JSONB, optional `embedding_model`, `created_at`; indexed by `(user_id, created_at)`. |
+| `search_results` | `search_query_id` and `project_id` (CASCADE), `rank_position` (> 0), `final_score` (`0..1`), `score_contributions` JSONB, optional `explanation`, `created_at`. Unique `(search_query_id, project_id)` and `(search_query_id, rank_position)`. |
+| `saved_projects` | Composite primary key `(user_id, project_id)` bookmark with `created_at`; indexed by `project_id`. |
+| `project_views` | `user_id`, `project_id`, `viewed_at`; indexed by `(user_id, viewed_at)` and `(project_id, viewed_at)`. |
+| `project_comparisons` | `user_id`, optional `title`, `parameters` JSONB, timestamps; indexed by `(user_id, created_at)`. |
+| `comparison_projects` | Composite primary key `(comparison_id, project_id)` with dense `position` (>= 0); unique `(comparison_id, position)`. |
+| `generated_roadmaps` | `user_id`, `project_id`, `status` (`pending`/`generating`/`completed`/`failed`), `input_params`, optional validated `content`, provider/model/prompt/schema version fields, `evidence_refs` JSONB, error fields, `completed_at`. |
+| `analysis_reports` | `user_id`, `project_id`, `report_type` (`fit`/`gap`/`combined`), `status`, `parameters`, optional validated `content`, provider/model/prompt/schema version fields, `evidence_refs` JSONB, error fields, `completed_at`. |
 
 ### Platform operations
 
-| Table | Purpose |
+| Table | Purpose and implementation notes |
 | --- | --- |
-| `jobs` | Durable background jobs: type, payload, status, priority, attempts, lease/lock metadata, `run_at`, result/error, timestamps. Claimed with `FOR UPDATE SKIP LOCKED`. |
-| `connector_cache` | Cached source API responses keyed by connector, resource, and parameters to reduce calls and respect rate limits. |
-| `rate_limit_counters` | Counters/windows for auth, search, AI, and other sensitive endpoints. |
+| `jobs` | Durable job record: nullable `user_id` (`ON DELETE SET NULL`), `job_type`, unique nullable `idempotency_key`, `payload` JSONB, `status` (`queued`/`running`/`succeeded`/`failed`), `priority` (-100..100), `attempts` (>= 0), `max_attempts` (>= 1), `run_at`, lease fields (`locked_at`, `locked_by`, `lease_expires_at`), `result` JSONB, error fields, `finished_at`. Indexed by `(status, priority, run_at)`, `lease_expires_at`, `job_type`, and `user_id`. The claiming loop is a later phase. |
+| `connector_cache` | Unique `(connector, resource, params_hash)` with `params` and `payload` JSONB, `fetched_at`, `expires_at` (indexed). |
+| `rate_limit_counters` | Fixed-window counters keyed by unique `(bucket_key, window_start, window_seconds)` with `count` (>= 0), `expires_at` (indexed), timestamps. Bucket keys contain SHA-256 identifiers, not raw emails or IP addresses. |
 
-## 4. Constraints and Indexing Plan
+## 4. Constraints and Indexes as Implemented
 
-- Unique source identity on `project_sources(source, external_id)` to prevent
-  duplicate ingestion from the same source; index `project_sources(project_id)`
-  and source URL lookups.
-- Composite primary keys on join tables such as `saved_projects`,
-  `comparison_projects`, `branch_domains`, `specialization_domains`,
-  `user_skills`, and `user_domains`.
-- Unique `(project_id, model)` on `project_embeddings` (or equivalent embedding
-  version key) so one active vector exists per model per project.
-- HNSW index on `project_embeddings.embedding` using `vector_cosine_ops` for
-  cosine candidate retrieval.
-- PostgreSQL full-text search: a maintained `tsvector` column on `projects`
-  (generated or trigger-maintained) with a GIN index. Final column and
-  weighting configuration is set in Phase 2/5 after migration review.
-- B-tree indexes on foreign keys, `jobs(status, run_at, priority)`,
-  `connector_cache` expiry, and `rate_limit_counters` window keys.
-- Owner-scoped unique constraints such as `saved_projects(user_id, project_id)`
-  and `comparison_projects(comparison_id, project_id)`.
+- Unique source identity on `project_sources(source, external_id)` prevents
+  duplicate ingestion from the same source; `project_sources(project_id)`,
+  `retrieved_at`, and a hash index on `source_url` support lookups.
+- Composite primary keys enforce ownership and join uniqueness on
+  `saved_projects`, `comparison_projects`, `branch_domains`,
+  `specialization_domains`, `user_skills`, `user_domains`,
+  `project_technologies`, `project_domains`, and `project_categories`.
+- `project_embeddings` enforces unique `(project_id, model)`, a `384` dimension
+  check, and an HNSW cosine index (`ix_project_embeddings_embedding_hnsw`).
+- `projects.search_vector` is a stored generated `tsvector` over `title`,
+  `summary`, and `description` with the `english` text-search configuration,
+  indexed by GIN (`ix_projects_search_vector`). It is ready for hybrid retrieval
+  in Phase 5.
+- B-tree indexes cover foreign keys, `jobs(status, priority, run_at)`,
+  `connector_cache.expires_at`, `rate_limit_counters.expires_at`,
+  `auth_sessions`, `auth_tokens`, and user/time lookups on personalization
+  tables.
+- Owner-scoped uniqueness is enforced by composite keys
+  (`saved_projects(user_id, project_id)`,
+  `comparison_projects(comparison_id, project_id)` plus unique positions).
+- Database `CHECK` constraints guard lowercase emails, enum-like values,
+  numeric ranges, confidence bounds, positive rank/attempt values, positive
+  rate-limit windows, and HTTP(S) source URLs.
+- `alembic check` confirms the ORM metadata and migration produce the same
+  schema; integration tests exercise upgrade, downgrade to base, re-upgrade,
+  `CHECK`/unique violations, generated full-text search, and a pgvector cosine
+  query.
 
-## 5. Provenance and Information Separation
+## 5. Seed Data and Taxonomy Service
+
+- Canonical seed definitions live in `backend/app/db/seed_data.py`:
+  8 academic branches, 34 specializations, 29 domains, 8 project categories,
+  and 60 skills, plus 53 branch-domain and 96 specialization-domain mappings.
+  `tests/unit/test_seed_data.py` validates uniqueness and referential
+  consistency of the seed definitions.
+- `app.db.seed.seed_taxonomy` upserts terms by stable `slug` and mappings by
+  their composite keys, then commits. Re-running is idempotent, restores
+  canonical names/descriptions/ordering and missing mappings, and preserves all
+  existing UUIDs so profile, skill, and domain references remain valid.
+- CLI: `python -m app.cli seed-taxonomy` prints a JSON summary of the seven
+  seeded counts and exits non-zero only on failure. In Compose it runs in the
+  one-shot `migrate` service after `alembic upgrade head`.
+- Public APIs serve the seeded taxonomy ordered by canonical `sort_order` and
+  name (see [api.md](api.md)).
+
+## 6. Provenance and Information Separation
 
 | Layer | Examples | Storage rule |
 | --- | --- | --- |
@@ -157,19 +205,27 @@ Canonical source file: [`diagrams/er.mmd`](diagrams/er.mmd).
 ### URL policy
 
 - External URLs exist only on source records created by connectors from actual
-  source API responses.
+  source API responses. `project_sources.source_url` is additionally constrained
+  at the database level to `http://` or `https://`.
 - AI output schemas have no URL fields: they may cite stored evidence IDs, and
   the API/UI resolves links by querying the database.
 - Derived analysis records must not contain generated external links.
 
-## 6. Data Lifecycle Notes
+## 7. Data Lifecycle Notes
 
-- Deleting a user should cascade or anonymize owned profile/personalization rows
-  according to the Phase 2 privacy design; shared taxonomy and project records
-  remain.
+- Deleting a user cascades to that user's owned profile, sessions, tokens,
+  skills, domains, searches, saved projects, views, comparisons, roadmaps, and
+  reports; `jobs.user_id` is set to `NULL` so operational job history can
+  remain. Shared taxonomy and project records are unaffected. No account
+  deletion endpoint exists yet; a later auth/account feature must define
+  confirmation and audit behavior before exposing one.
+- Taxonomy records referenced by student profiles use `ON DELETE RESTRICT`;
+  `seed_taxonomy` only upserts and never deletes, so seeded IDs remain stable.
+- Expired sessions, consumed/expired auth tokens, rate-limit counter windows,
+  connector cache entries, and finished jobs are retained until a cleanup
+  policy is introduced in a later phase. Expiry is always checked when records
+  are used.
 - Source payloads in `project_sources` may be pruned or refreshed by connector
-  policy while preserving attribution and the latest `retrieved_at`.
-- Connector cache entries and old jobs need retention/cleanup policies in later
-  phases.
-- Phase 1 performs no schema creation beyond `CREATE EXTENSION IF NOT EXISTS vector`
-  and has no migration history yet.
+  policy while preserving attribution, `retrieved_at`, and the source URL.
+- Phase 2 performs no schema DDL at application startup; migrations and seeding
+  are explicit deployment/CLI steps.

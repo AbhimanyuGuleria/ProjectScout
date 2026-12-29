@@ -1,10 +1,11 @@
 from collections.abc import AsyncIterator
 
 import pytest
-from app.core.config import Settings
-from app.main import create_app
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+
+from app.core.config import Settings
+from app.main import create_app
 
 
 def build_test_settings(**overrides: object) -> Settings:

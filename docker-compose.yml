@@ -1,5 +1,10 @@
 name: projectscout
 
+x-backend-env: &backend-env
+  APP_ENV: development
+  LOG_LEVEL: INFO
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-projectscout}:${POSTGRES_PASSWORD:-projectscout}@db:5432/${POSTGRES_DB:-projectscout}
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -22,16 +27,32 @@ services:
       retries: 10
       start_period: 5s
 
+  # One-shot release step: apply migrations, then idempotently seed the taxonomy.
+  migrate:
+    build:
+      context: ./backend
+    restart: "no"
+    command: sh -c "alembic upgrade head && python -m app.cli seed-taxonomy"
+    environment:
+      <<: *backend-env
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      AUTH_DEV_LOG_TOKENS: ${AUTH_DEV_LOG_TOKENS:-true}
+    depends_on:
+      db:
+        condition: service_healthy
+
   api:
     build:
       context: ./backend
     restart: unless-stopped
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     environment:
-      APP_ENV: development
-      LOG_LEVEL: INFO
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-projectscout}:${POSTGRES_PASSWORD:-projectscout}@db:5432/${POSTGRES_DB:-projectscout}
+      <<: *backend-env
       CORS_ORIGINS: '["http://localhost:3000","http://127.0.0.1:3000"]'
+      # Local HTTP development only. Production must use Secure cookies and
+      # must not log raw verification/reset tokens.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      AUTH_DEV_LOG_TOKENS: ${AUTH_DEV_LOG_TOKENS:-true}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
@@ -39,6 +60,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test:
         - CMD
@@ -56,12 +79,12 @@ services:
     restart: unless-stopped
     command: python -m app.worker
     environment:
-      APP_ENV: development
-      LOG_LEVEL: INFO
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-projectscout}:${POSTGRES_PASSWORD:-projectscout}@db:5432/${POSTGRES_DB:-projectscout}
+      <<: *backend-env
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   postgres_data:

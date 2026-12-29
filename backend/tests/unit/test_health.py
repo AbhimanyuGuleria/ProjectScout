@@ -2,11 +2,12 @@ import re
 from collections.abc import Awaitable, Callable
 
 import pytest
-from app.api.v1.endpoints import health as health_endpoints
-from app.db.session import DatabaseReadiness
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.api.v1.endpoints import health as health_endpoints
+from app.db.session import DatabaseReadiness
 
 ReadinessStub = Callable[[AsyncEngine | None], Awaitable[DatabaseReadiness]]
 

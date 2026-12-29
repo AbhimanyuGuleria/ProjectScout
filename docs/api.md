@@ -1,7 +1,10 @@
 # API Design
 
-**Status:** Phase 1 endpoints are implemented. All other routes listed below are
-planned for later phases and are not available yet.
+**Status:** System, authentication/session, taxonomy, and profile endpoints are
+implemented (Phases 1–2). Search, projects, saved items, comparisons, reports,
+roadmaps, and job polling are planned for later phases and are not available
+yet. Implemented request/response schemas are published at `/openapi.json` and
+`/docs`.
 
 ## 1. Conventions
 
@@ -9,8 +12,9 @@ planned for later phases and are not available yet.
 - **Format:** JSON request/response bodies; UTF-8.
 - **Frontend path:** browser calls same-origin `/api/v1/*`; Next.js rewrites to
   `${BACKEND_URL}/api/v1/*`. Backend origin and secrets never reach the browser.
-- **Validation:** Pydantic schemas at the boundary. Do not echo raw rejected
-  input values, especially passwords or tokens.
+- **Validation:** Pydantic schemas at the boundary with `extra="forbid"` on
+  request bodies. Raw rejected input values (passwords, tokens, emails) are
+  never echoed in error responses.
 - **Request ID:** clients may send `X-Request-ID` matching
   `[A-Za-z0-9._-]{1,64}`. Valid values are echoed; invalid or missing values are
   replaced with a generated 32-character hex ID. Responses always include
@@ -20,30 +24,41 @@ planned for later phases and are not available yet.
 ```json
 {
   "error": {
-    "code": "NOT_FOUND",
-    "message": "Not Found",
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed.",
     "request_id": "c63a4b41323c434683a4b1ac6d996214",
-    "details": []
+    "details": [
+      {
+        "location": ["body", "password"],
+        "message": "Password must be at least 12 characters long.",
+        "type": "value_error"
+      }
+    ]
   }
 }
 ```
 
-`details` is optional. Stable error codes include `BAD_REQUEST`,
-`UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `CONFLICT`,
-`VALIDATION_ERROR`, `RATE_LIMITED`, `SERVICE_UNAVAILABLE`, and
-`INTERNAL_ERROR`.
+`details` is omitted when empty. Stable error codes include `BAD_REQUEST`,
+`UNAUTHENTICATED`, `INVALID_TOKEN` (HTTP 400), `FORBIDDEN`, `NOT_FOUND`,
+`METHOD_NOT_ALLOWED`, `CONFLICT`, `VALIDATION_ERROR`, `RATE_LIMITED`,
+`SERVICE_UNAVAILABLE`, and `INTERNAL_ERROR`.
 
+- **Rate-limit errors:** HTTP 429 (`RATE_LIMITED`) includes a `Retry-After`
+  header (seconds) and `details.retry_after_seconds`.
 - **Unexpected errors:** return HTTP 500 with
   `{"code": "INTERNAL_ERROR", "message": "An unexpected error occurred."}`.
   Stack traces and internal details are logged server-side only.
 - **CORS:** only origins in `CORS_ORIGINS` are allowed; credentials are
   permitted. Normal browser traffic is same-origin via the Next.js rewrite.
+  `CORS_ORIGINS` must also include the public frontend origin because browsers
+  send an `Origin` header on same-origin `POST`/`PUT` requests, which the
+  backend's origin checks validate.
 - **Interactive docs:** `/docs` (Swagger UI) and `/openapi.json`; `/redoc` is
   disabled.
 - **Probes:** `/health` and `/ready` are unversioned aliases for platform probes
   and are hidden from OpenAPI.
 
-## 2. Implemented Phase 1 Endpoints
+## 2. System Endpoints (Phase 1)
 
 ### `GET /api/v1/health` (alias: `GET /health`)
 
@@ -95,41 +110,325 @@ Not ready (example: extension missing):
 `detail` values are `database_unavailable` or `pgvector_missing`. No
 connection strings, credentials, or raw exception text are returned.
 
-### Phase 1 verification targets
+## 3. Authentication and Sessions (Phase 2)
 
-The frontend home page calls `/api/v1/health` and `/api/v1/ready` in the browser
-and displays live states for the web app, API, and PostgreSQL + pgvector.
+Base path: `/api/v1/auth`. All auth mutation endpoints (`register`, `login`,
+`verify-email`, `logout`, `password-reset/request`, `password-reset/confirm`)
+validate the `Origin` header against `CORS_ORIGINS` (or the request's own
+origin) and reject `Sec-Fetch-Site: cross-site` with HTTP 403 (`FORBIDDEN`,
+message `Origin is not allowed.`). None of these endpoints return raw session or
+one-time tokens in JSON.
 
-## 3. Planned API Surface (Phase 2+)
+Password policy for new passwords (`register` and `password-reset/confirm`):
+12–128 characters, not whitespace-only. Email addresses are normalized to
+trimmed lowercase. Login accepts any password up to 128 characters so existing
+accounts remain able to sign in after policy changes.
+
+### `POST /api/v1/auth/register`
+
+Creates an account when the email is available and issues a single-use email
+verification token (24-hour default TTL). Unless rate limited, it returns HTTP
+202 with the same body whether the email is new, already registered, or
+disabled, preventing account enumeration:
+
+```json
+{
+  "message": "Registration received. If this email is not already registered, an account has been created and you can sign in."
+}
+```
+
+New accounts start `active`; login is allowed before email verification. The
+password is Argon2id-hashed before the insert attempt, so duplicate requests do
+work comparable to new registrations. No token is created for duplicate emails.
+The raw verification token is handed only to the server-side token delivery
+adapter (see [Token delivery](#token-delivery)). Rate limited per client IP.
+
+### `POST /api/v1/auth/login`
+
+Request: `{"email": "...", "password": "..."}`. On success returns HTTP 200 and
+sets the session and CSRF cookies:
+
+```json
+{
+  "user": {
+    "id": "…",
+    "email": "student@example.com",
+    "status": "active",
+    "email_verified_at": null,
+    "created_at": "…"
+  },
+  "session": {
+    "created_at": "…",
+    "last_seen_at": "…",
+    "expires_at": "…",
+    "absolute_expires_at": "…"
+  }
+}
+```
+
+- A new server-side session row is created; the raw session and CSRF tokens are
+  sent only as cookies.
+- Failures for unknown email, wrong password, or disabled account all return
+  HTTP 401 `UNAUTHENTICATED` with `Invalid email or password.` Unknown accounts
+  still verify against a dummy Argon2id hash to equalize timing.
+- If the stored hash uses outdated Argon2 parameters (or the hasher
+  configuration changed), a successful login rehashes the password.
+- Disabled users and accounts whose sessions are revoked are rejected.
+- Rate limited per client IP and per normalized account email.
+
+### `POST /api/v1/auth/logout`
+
+Authenticated mutation. Requires a valid session cookie, matching CSRF header,
+and allowed origin. Revokes the current session (`revoked_at`), clears both
+cookies, and returns HTTP 204 with an empty body.
+
+### `GET /api/v1/auth/session`
+
+Returns HTTP 200 with the same `SessionResponse` shape as login, or HTTP 401
+`UNAUTHENTICATED` (`Authentication required.`) when the session cookie is
+missing, unknown, revoked, idle/absolute-expired, or belongs to a disabled user.
+
+Each authenticated request updates `last_seen_at` and slides `expires_at` to
+`min(now + SESSION_IDLE_TTL_SECONDS, absolute_expires_at)`; the absolute
+expiry never moves. Defaults: idle 7 days, absolute 30 days.
+
+### `POST /api/v1/auth/verify-email`
+
+Request: `{"token": "..."}`. Consumes a single-use email verification token and
+returns HTTP 200:
+
+```json
+{
+  "status": "verified",
+  "verified_at": "2027-01-01T12:00:00Z"
+}
+```
+
+Unknown, expired, already consumed, or wrong-type tokens (within the 20–512
+character input bounds), as well as disabled users, return HTTP 400
+`INVALID_TOKEN` with `This token is invalid or has expired.` A missing token or
+one outside the bounds returns HTTP 422 `VALIDATION_ERROR`. Tokens are locked
+with `FOR UPDATE` during consumption. Successful verification also marks any
+other pending verification tokens for that user as consumed. Rate limited per
+client IP.
+
+### `POST /api/v1/auth/password-reset/request`
+
+Request: `{"email": "..."}`. Unless rate limited, it returns HTTP 202 with:
+
+```json
+{
+  "message": "If an account exists for that email, password reset instructions have been issued."
+}
+```
+
+For an active account, existing unconsumed reset tokens are invalidated and a
+new single-use reset token (1-hour default TTL) is delivered through the token
+delivery adapter. Unknown or disabled accounts do not receive a token. Rate
+limited per client IP and per normalized account email.
+
+### `POST /api/v1/auth/password-reset/confirm`
+
+Request: `{"token": "...", "new_password": "..."}`. On success sets the new
+Argon2id password hash, consumes the reset token and any other pending reset
+tokens for the user, revokes **all** active sessions for that user, and returns
+HTTP 200:
+
+```json
+{
+  "status": "password_reset"
+}
+```
+
+Unknown/expired/used/wrong-type tokens (within the 20–512 character token
+bounds) return HTTP 400 `INVALID_TOKEN`; malformed input, out-of-bounds tokens,
+or weak new passwords return HTTP 422 `VALIDATION_ERROR`. The user is not
+automatically logged in. Rate limited per client IP.
+
+### Cookies, CSRF, and origin checks
+
+| Cookie | Flags | Purpose |
+| --- | --- | --- |
+| `projectscout_session` | `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` when `COOKIE_SECURE=true`, `Max-Age=SESSION_ABSOLUTE_TTL_SECONDS` | Opaque 256-bit session token; stored SHA-256-hashed in `auth_sessions.token_hash`. |
+| `projectscout_csrf` | Not `HttpOnly` (readable by frontend JS), `SameSite=Lax`, `Path=/`, `Secure` when `COOKIE_SECURE=true`, same `Max-Age` | CSRF companion token; its SHA-256 hash is stored on the session row. |
+
+- Every authenticated mutation (`POST /auth/logout`, `PUT /me/profile`,
+  `PUT /me/skills`, `PUT /me/domains`) requires an `X-CSRF-Token` header that
+  matches both the `projectscout_csrf` cookie and the active session's stored
+  CSRF hash. Failures return HTTP 403 `FORBIDDEN` (`CSRF validation failed.`).
+- Unauthenticated requests to protected routes return HTTP 401
+  `UNAUTHENTICATED`; a missing/invalid CSRF token on an authenticated mutation
+  returns HTTP 403.
+- Cookies are host-only (no `Domain` attribute), so through the Next.js rewrite
+  they remain first-party cookies on the frontend origin.
+- `COOKIE_SECURE=false` is only for local plain-HTTP development. Configuration
+  refuses `COOKIE_SECURE=false` and `AUTH_DEV_LOG_TOKENS=true` when
+  `APP_ENV=production`.
+
+### Token delivery
+
+No email provider is wired in Phase 2. `NoopTokenDelivery` is the default and
+discards verification/reset tokens. Setting `AUTH_DEV_LOG_TOKENS=true` (local
+development only; rejected in production) switches to `LoggingTokenDelivery`,
+which emits a structured `auth.dev_token_issued` log event with the raw token,
+type, email, and expiry so local flows can be completed. Integration tests
+inject a capturing adapter. In production, email verification and password
+reset cannot be completed by end users until an email delivery adapter is
+added; login and profile features do not depend on delivery.
+
+## 4. Taxonomy Endpoints (Phase 2)
+
+Both endpoints are public (no authentication or CSRF).
+
+### `GET /api/v1/taxonomies`
+
+Returns all canonical taxonomy terms ordered by their seed `sort_order` (then
+name), plus the enum options accepted by profile endpoints:
+
+```json
+{
+  "branches": [
+    {
+      "id": "…",
+      "slug": "computer-science",
+      "name": "Computer Science",
+      "description": "…",
+      "specializations": [
+        {"id": "…", "slug": "artificial-intelligence-ml", "name": "…", "description": "…"}
+      ],
+      "domains": [
+        {"id": "…", "slug": "machine-learning", "name": "…", "description": "…"}
+      ]
+    }
+  ],
+  "domains": [{"id": "…", "slug": "…", "name": "…", "description": "…"}],
+  "categories": [{"id": "…", "slug": "…", "name": "…", "description": "…"}],
+  "skills": [{"id": "…", "slug": "…", "name": "…", "description": "…"}],
+  "constraint_options": {
+    "study_levels": ["undergraduate", "postgraduate", "other"],
+    "difficulty_levels": ["beginner", "intermediate", "advanced"],
+    "duration_buckets": ["up_to_1_month", "1_to_3_months", "3_plus_months"],
+    "hardware_levels": ["none", "basic", "gpu", "specialized"],
+    "skill_proficiencies": ["beginner", "intermediate", "advanced"]
+  }
+}
+```
+
+The example is abbreviated; seeded counts are 8 branches, 34 specializations,
+29 domains, 8 categories, and 60 skills. `description` is nullable.
+
+### `GET /api/v1/branches`
+
+Returns the same ordered array as `taxonomies.branches` (a JSON list of branch
+objects with `specializations` and `domains`).
+
+## 5. Profile Endpoints (Phase 2)
+
+Base path: `/api/v1/me`. All require an authenticated session; mutations
+require CSRF and an allowed origin. All queries are scoped to the authenticated
+user's ID, so one user cannot read or modify another user's selections.
+
+### `GET /api/v1/me/profile`
+
+Returns HTTP 200 with:
+
+```json
+{
+  "profile": null,
+  "skills": [],
+  "domains": []
+}
+```
+
+before any profile row exists, or with `profile: null` and any saved skills or
+domains if those were selected first. Once a profile exists, `profile` contains `user_id`, `academic_branch_id`,
+`specialization_id`, `study_level`, `learning_goals`, `preferred_difficulty`,
+`available_duration`, `available_hardware`, `preferred_category_id`,
+`weekly_hours`, `created_at`, and `updated_at`. `skills` items are
+`{skill_id, skill: {id, slug, name, description}, proficiency}` ordered by
+skill `sort_order`/name; `domains` items are
+`{id, slug, name, description}` ordered by domain `sort_order`/name.
+
+### `PUT /api/v1/me/profile`
+
+Creates or updates the profile and returns the updated overview with HTTP 200.
+
+- **Partial semantics:** only fields present in the JSON body are changed;
+  omitted fields stay unchanged, and an explicit `null` clears that field.
+- **Fields:** `academic_branch_id`, `specialization_id`, `preferred_category_id`
+  (UUIDs), `study_level`, `preferred_difficulty`, `available_duration`,
+  `available_hardware` (enum values from `constraint_options`),
+  `learning_goals` (trimmed; empty/whitespace becomes `null`; max 1000 chars),
+  and `weekly_hours` (integer 1–80). Unknown fields are rejected (422).
+- **Specialization consistency:** a specialization must belong to the selected
+  branch. If `academic_branch_id` is changed (or cleared) without explicitly
+  naming `specialization_id`, a specialization that no longer belongs to the
+  branch is automatically cleared. If `specialization_id` is explicitly
+  supplied, it must exist and match the resulting branch; otherwise HTTP 422
+  `VALIDATION_ERROR` is returned with `details[0].location = ["body", field]`
+  and one of:
+  - `Unknown academic branch.`
+  - `Unknown specialization.`
+  - `Unknown project category.`
+  - `Select an academic branch before selecting a specialization.`
+  - `Specialization does not belong to the selected academic branch.`
+- A rejected request rolls back all fields. A concurrent first-creation race
+  returns HTTP 409 `CONFLICT` (`The profile was modified by another request.
+  Please retry.`).
+
+### `PUT /api/v1/me/skills`
+
+Replaces the current user's skill selections with the submitted set (an empty
+list clears them):
+
+```json
+{
+  "skills": [
+    {"skill_id": "…", "proficiency": "advanced"},
+    {"skill_id": "…"}
+  ]
+}
+```
+
+`proficiency` defaults to `intermediate`; at most 50 selections; duplicate
+skill IDs are rejected (422). Unknown skill IDs return HTTP 422
+`VALIDATION_ERROR` with `location = ["body", "skills"]` and
+`One or more selected skills do not exist.`, leaving prior selections
+unchanged. Response: `{"skills": [...]}` in canonical order.
+
+### `PUT /api/v1/me/domains`
+
+Replaces the current user's domain interests with `{"domain_ids": ["…", "…"]}`
+(empty list clears them). At most 30 IDs; duplicates rejected (422). Unknown IDs
+return HTTP 422 with `location = ["body", "domain_ids"]` and
+`One or more selected domains do not exist.`, leaving prior selections
+unchanged. Response: `{"domains": [...]}` in canonical order.
+
+## 6. Implemented Rate Limits (Phase 2)
+
+Fixed-window counters live in `rate_limit_counters` in PostgreSQL, so limits are
+shared across API instances. Defaults use a 15-minute window
+(`AUTH_RATE_LIMIT_WINDOW_SECONDS=900`):
+
+| Endpoint | Bucket(s) | Default limit per window |
+| --- | --- | --- |
+| `POST /auth/register` | client IP | `REGISTER_RATE_LIMIT_IP=20` |
+| `POST /auth/login` | client IP + normalized account email | `LOGIN_RATE_LIMIT_IP=60`, `LOGIN_RATE_LIMIT_ACCOUNT=10` |
+| `POST /auth/verify-email` | client IP | `VERIFY_EMAIL_RATE_LIMIT_IP=30` |
+| `POST /auth/password-reset/request` | client IP + normalized account email | `PASSWORD_RESET_RATE_LIMIT_IP=20`, `PASSWORD_RESET_RATE_LIMIT_ACCOUNT=5` |
+| `POST /auth/password-reset/confirm` | client IP | `PASSWORD_RESET_CONFIRM_RATE_LIMIT_IP=20` |
+
+Identifiers are SHA-256-hashed into bucket keys. Counters are incremented and
+committed before returning HTTP 429 so blocked attempts remain limited.
+`RATE_LIMIT_ENABLED=false` disables checks (intended for tests/local tuning,
+not production). The client IP is the TCP peer address unless
+`TRUSTED_PROXY_HOPS` (0–5) is configured, in which case the corresponding
+entry from `X-Forwarded-For` is used when it parses as an IP address.
+
+## 7. Planned API Surface (Later Phases)
 
 These routes are **design targets**, not implemented behavior. Final request and
 response schemas will be added with their phases and exposed in OpenAPI.
-
-### Auth and session (`/api/v1/auth/*`)
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `POST` | `/auth/register` | Create account; issue verification token; never log passwords. |
-| `POST` | `/auth/login` | Verify credentials; create server-side session and set `HttpOnly`, `Secure`, `SameSite=Lax` cookie. |
-| `POST` | `/auth/logout` | Revoke current session and clear cookie. |
-| `GET` | `/auth/session` | Return current authenticated user/session summary. |
-| `POST` | `/auth/verify-email` | Consume single-use verification token. |
-| `POST` | `/auth/password-reset/request` | Start password reset (always returns a generic response). |
-| `POST` | `/auth/password-reset/confirm` | Consume single-use reset token and set new password. |
-
-State-changing cookie-authenticated requests require CSRF protection. Tokens
-are never returned in JSON or stored in browser storage.
-
-### Profile and taxonomy
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/branches` | List branches with specializations and related domains. |
-| `GET` | `/taxonomies` (or focused `/skills`, `/domains`, `/categories`) | List canonical taxonomy terms for profile and filters. |
-| `GET` | `/me/profile` | Get own student profile, skills, and domains. |
-| `PUT` | `/me/profile` | Update branch, specialization, goals, and constraints. |
-| `PUT` | `/me/skills` | Replace/update own skill selections. |
-| `PUT` | `/me/domains` | Replace/update own domain interests. |
 
 ### Search and projects
 
@@ -166,17 +465,17 @@ Long-running generation and connector work uses `jobs`. Endpoints that trigger
 AI while no provider is configured return HTTP 503 with a stable error code;
 non-AI features continue to work.
 
-## 4. Pagination, Limits, and Rate Controls
+## 8. Pagination, Limits, and Rate Controls
 
 - List endpoints use bounded `limit` and cursor or offset pagination defined
   with the endpoint in its phase.
 - Request body sizes, string lengths, comparison set sizes, and query lengths
-  are bounded by Pydantic validators.
-- Sensitive endpoints (auth, search, AI generation) are rate-limited using
-  `rate_limit_counters` and return HTTP 429 (`RATE_LIMITED`) with retry
-  guidance.
+  are bounded by Pydantic validators (for example profile limits above).
+- Sensitive endpoints (auth now; search and AI generation later) are rate
+  limited using `rate_limit_counters` and return HTTP 429 (`RATE_LIMITED`) with
+  retry guidance.
 
-## 5. Response Data Rules
+## 9. Response Data Rules
 
 - Source facts, heuristic estimates, and AI-generated content use distinct
   fields/objects so the frontend never has to guess their origin.

@@ -5,7 +5,13 @@ import asyncio
 import json
 from collections.abc import Sequence
 
-from app.db.session import check_database_ready, dispose_engine
+from app.db.seed import seed_taxonomy
+from app.db.session import (
+    check_database_ready,
+    create_session_factory,
+    dispose_engine,
+    get_engine,
+)
 
 
 async def _check_db() -> int:
@@ -23,6 +29,17 @@ async def _check_db() -> int:
         await dispose_engine()
 
 
+async def _seed_taxonomy() -> int:
+    try:
+        session_factory = create_session_factory(get_engine())
+        async with session_factory() as session:
+            summary = await seed_taxonomy(session)
+        print(json.dumps(summary.as_dict()))
+        return 0
+    finally:
+        await dispose_engine()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="projectscout",
@@ -33,10 +50,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         "check-db",
         help="Verify database connectivity and pgvector availability.",
     )
+    subparsers.add_parser(
+        "seed-taxonomy",
+        help="Idempotently seed canonical academic branches, domains, categories, and skills.",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "check-db":
         return asyncio.run(_check_db())
+    if args.command == "seed-taxonomy":
+        return asyncio.run(_seed_taxonomy())
 
     parser.error(f"Unknown command: {args.command}")
     return 2

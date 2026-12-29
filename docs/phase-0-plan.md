@@ -1,7 +1,8 @@
 # Phase 0 Plan — ProjectScout
 
-**Status:** Approved baseline for implementation. The user approved this plan with
-“approved start phase 1”, which authorizes **Phase 1 only**.
+**Status:** Approved baseline for implementation. Phase 1 was authorized with
+“approved start phase 1”; Phases 1 and 2 are implemented and verified. **Phase 3
+has not started** and awaits user approval.
 
 This document records the product, architecture, scope, and delivery decisions
 approved in Phase 0. Detailed designs live in the linked documents:
@@ -13,7 +14,8 @@ approved in Phase 0. Detailed designs live in the linked documents:
 - [Evaluation approach](evaluation.md)
 - [Security model](security.md)
 - [Deployment guide](deployment.md)
-- [Phase 1 progress and verification](progress.md)
+- [Current progress and verification](progress.md)
+- [Phase 1 progress and verification (archived)](phase-1-progress.md)
 
 ## 1. Product Definition
 
@@ -128,8 +130,9 @@ See [architecture.md](architecture.md) and
 - Planned schema covers 30 tables across identity/profile, taxonomy, projects and
   sources, search and personalization, and platform operations. See
   [database.md](database.md).
-- API conventions and the Phase 1 endpoints are documented in
-  [api.md](api.md). Later-phase endpoints are explicitly marked planned.
+- API conventions and the implemented system/auth/taxonomy/profile endpoints
+  are documented in [api.md](api.md). Later-phase endpoints are explicitly
+  marked planned.
 - Retrieval and ranking weights:
 
 | Component | Weight |
@@ -185,7 +188,8 @@ ProjectScout/
 Estimated effort for a solo developer: **8–12 weeks**, depending on connector
 coverage, AI evaluation depth, and deployment hardening.
 
-**Current authorization:** complete Phase 1, verify it, then stop before Phase 2.
+**Current authorization:** Phases 1–2 are complete and verified. Stop before
+Phase 3 until the user approves it.
 
 ## 8. Quality, Security, and Risks
 
@@ -217,6 +221,8 @@ treated as untrusted input. See [security.md](security.md).
 
 - Phase 0 plan presented in three parts: product/MVP/architecture/ER; API/AI
   pipeline/sources; repository structure/roadmap/risks/testing/approval.
-- User approved with **“approved start phase 1”**.
-- Phase 1 is implemented and verified per [progress.md](progress.md). Phase 2
-  has not started.
+- User approved starting Phase 1 with **“approved start phase 1”**.
+- Phase 1 is implemented and verified per
+  [phase-1-progress.md](phase-1-progress.md) (commit `a05f53c`).
+- Phase 2 (backend foundation) is implemented and verified per
+  [progress.md](progress.md). Phase 3 has not started and awaits user approval.

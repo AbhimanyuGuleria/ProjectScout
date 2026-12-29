@@ -2,9 +2,10 @@ import os
 from collections.abc import AsyncIterator
 
 import pytest
-from app.db.session import check_database_ready
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from app.db.session import check_database_ready
 
 pytestmark = pytest.mark.integration
 
