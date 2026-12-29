@@ -1,9 +1,10 @@
 # Security Model
 
-**Status:** Phase 1 foundation controls and Phase 2 authentication, session,
-CSRF, profile-isolation, and rate-limit controls are implemented and tested.
-Controls for later features (connectors, AI, frontend auth UI, deployment
-hardening) remain planned and are marked accordingly.
+**Status:** Phase 1 foundation controls, Phase 2 authentication, session,
+CSRF, profile-isolation, and rate-limit controls, and Phase 3 frontend API
+client/auth UI controls are implemented and tested. Controls for later features
+(connectors, AI, deployment hardening) remain planned and are marked
+accordingly.
 
 ## 1. Security Principles
 
@@ -72,9 +73,11 @@ hardening) remain planned and are marked accordingly.
   reverse-proxy topology. Leaving it at `0` behind a proxy limits all clients to
   one shared IP bucket; setting it too high lets clients spoof forwarded
   entries.
-- **Frontend not yet integrated.** The current Phase 1 status page does not
-  call auth endpoints or store CSRF tokens. Auth screens, API client CSRF
-  handling, and security headers are Phase 3/Phase 10 work.
+- **Frontend CSRF/security headers.** Phase 3 adds the auth UI, API client CSRF
+  handling, `HttpOnly` session cookie handling, generic auth responses, and
+  safe redirects. Edge security headers (CSP, `X-Content-Type-Options`,
+  `Referrer-Policy`, frame restrictions, HSTS on HTTPS) remain deployment-phase
+  work (Phase 10).
 - **Container runtime.** Compose/Docker execution (including the `migrate`
   service) has not been run on the verification machine because Docker is
   absent; see [progress.md](progress.md).
@@ -121,20 +124,29 @@ hardening) remain planned and are marked accordingly.
   user secrets. User query text is stored only as needed for history and
   personalization.
 
-## 7. Frontend Security (Phase 3+, Planned)
+## 7. Frontend Security (Implemented in Phase 3; Headers Planned)
 
-- Same-origin API calls only; no backend secrets in browser bundles. Phase 1
-  already enforces server-only `BACKEND_URL`.
-- React escaping by default; avoid `dangerouslySetInnerHTML` for source or AI
-  content. If rich rendering is ever required, sanitize server-side first.
-- Security headers at the edge (CSP, `X-Content-Type-Options`,
-  `Referrer-Policy`, frame restrictions, HSTS on HTTPS) in the deployment phase.
-- Auth screens never log credentials; registration/reset flows use the generic
-  server responses so the UI does not reveal whether an email is registered.
-- The frontend must read the `projectscout_csrf` cookie and send it as
-  `X-CSRF-Token` on authenticated mutations, and never store session tokens in
-  `localStorage`/`sessionStorage`.
-- External links open with `noopener noreferrer`; source domain is visible.
+- **Implemented in Phase 3:**
+  - The API client (`frontend/src/lib/api.ts`) calls only same-origin
+    `/api/v1/*` with `credentials: "include"`; backend origin and secrets stay
+    server-side (`BACKEND_URL` is never `NEXT_PUBLIC_`).
+  - The client reads the JS-readable `projectscout_csrf` cookie and sends it as
+    `X-CSRF-Token` on authenticated mutations; the `HttpOnly`
+    `projectscout_session` cookie is never readable by JavaScript, and no auth
+    token is stored in `localStorage`/`sessionStorage`.
+  - `AuthProvider` bootstraps from `GET /api/v1/auth/session` and clears state
+    on 401/session-expired events; workspace route guards are UX-only and the
+    backend remains the authority for every request.
+  - React escapes rendered content by default; no `dangerouslySetInnerHTML` is
+    used. Auth screens do not log credentials, use generic server responses for
+    registration/reset, validate and display only generic token errors, and
+    sanitize `next` redirect targets to same-origin paths.
+  - External links are rendered with safe `rel` attributes when introduced;
+    there are no external project links yet because no catalog exists.
+- **Planned for the deployment phase:**
+  - Security headers at the edge (CSP, `X-Content-Type-Options`,
+    `Referrer-Policy`, frame restrictions, HSTS on HTTPS).
+  - External links open with `noopener noreferrer`; source domain is visible.
 
 ## 8. Operations and Supply Chain
 
@@ -167,6 +179,7 @@ hardening) remain planned and are marked accordingly.
 
 ## 10. Remaining Feature Gaps
 
-Phase 2 still has no connectors, project catalog data, search, AI provider
-calls, or frontend auth UI. Controls for those features must be implemented and
-tested in their respective phases before those features ship.
+Phase 3 still has no connectors, project catalog data, search, AI provider
+calls, or email delivery, and production security headers are not yet set at
+the edge. Controls for those features must be implemented and tested in their
+respective phases before those features ship.

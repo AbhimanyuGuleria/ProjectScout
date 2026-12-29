@@ -1,10 +1,11 @@
 # API Design
 
 **Status:** System, authentication/session, taxonomy, and profile endpoints are
-implemented (Phases 1–2). Search, projects, saved items, comparisons, reports,
-roadmaps, and job polling are planned for later phases and are not available
-yet. Implemented request/response schemas are published at `/openapi.json` and
-`/docs`.
+implemented (Phases 1–2) and consumed by the Phase 3 frontend through
+same-origin `/api/v1/*` rewrites. Search, projects, saved items, comparisons,
+reports, roadmaps, and job polling are planned for later phases and are not
+available yet. Implemented request/response schemas are published at
+`/openapi.json` and `/docs`.
 
 ## 1. Conventions
 

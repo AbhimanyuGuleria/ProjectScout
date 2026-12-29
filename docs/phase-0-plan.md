@@ -1,7 +1,7 @@
 # Phase 0 Plan — ProjectScout
 
 **Status:** Approved baseline for implementation. Phase 1 was authorized with
-“approved start phase 1”; Phases 1 and 2 are implemented and verified. **Phase 3
+“approved start phase 1”; Phases 1–3 are implemented and verified. **Phase 4
 has not started** and awaits user approval.
 
 This document records the product, architecture, scope, and delivery decisions
@@ -15,6 +15,7 @@ approved in Phase 0. Detailed designs live in the linked documents:
 - [Security model](security.md)
 - [Deployment guide](deployment.md)
 - [Current progress and verification](progress.md)
+- [Phase 2 progress and verification (archived)](phase-2-progress.md)
 - [Phase 1 progress and verification (archived)](phase-1-progress.md)
 
 ## 1. Product Definition
@@ -160,11 +161,11 @@ See [architecture.md](architecture.md) and
 ```text
 ProjectScout/
 ├── backend/                 FastAPI app, worker, CLI, tests, Dockerfile, uv lockfile
-├── frontend/                Next.js app, status component, tests/checks, lockfile
+├── frontend/                Next.js app (auth, workspace, profile, orbit/status), tests/checks, lockfile
 ├── docs/                    Approved plan, designs, diagrams, progress
 ├── infra/postgres/init/     PostgreSQL extension initialization for Compose
 ├── scripts/                 Developer bootstrap and optional local DB helper
-├── .github/workflows/       CI skeleton
+├── .github/workflows/       GitHub Actions CI (backend, frontend, Compose config)
 ├── docker-compose.yml       Local db + api + worker topology
 └── README.md                Setup and command reference
 ```
@@ -188,8 +189,8 @@ ProjectScout/
 Estimated effort for a solo developer: **8–12 weeks**, depending on connector
 coverage, AI evaluation depth, and deployment hardening.
 
-**Current authorization:** Phases 1–2 are complete and verified. Stop before
-Phase 3 until the user approves it.
+**Current authorization:** Phases 1–3 are complete and verified. Stop before
+Phase 4 until the user approves it.
 
 ## 8. Quality, Security, and Risks
 
@@ -225,4 +226,6 @@ treated as untrusted input. See [security.md](security.md).
 - Phase 1 is implemented and verified per
   [phase-1-progress.md](phase-1-progress.md) (commit `a05f53c`).
 - Phase 2 (backend foundation) is implemented and verified per
-  [progress.md](progress.md). Phase 3 has not started and awaits user approval.
+  [phase-2-progress.md](phase-2-progress.md) (commit `eecabde`).
+- Phase 3 (frontend foundation) is implemented and verified per
+  [progress.md](progress.md). Phase 4 has not started and awaits user approval.

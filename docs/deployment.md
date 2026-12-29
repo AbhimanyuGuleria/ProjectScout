@@ -305,12 +305,13 @@ To inspect migration state or verify model/migration parity:
    drops temporary databases for migration round-trip tests, so the CI database
    user needs `CREATEDB` (the `pgvector/pgvector` service superuser has it).
 2. **Frontend:** Node 22, `npm ci`, ESLint, `npm run typecheck`
-   (`next typegen && tsc --noEmit`), production build.
+   (`next typegen && tsc --noEmit`), Vitest unit tests (`npm run test`), and the
+   production build.
 3. **Compose config:** `docker compose config --quiet`.
 
 Deployment jobs and Docker image builds are intentionally not configured yet.
 
-## 7. Current Deployment Limitations (Phase 2)
+## 7. Current Deployment Limitations (Phase 3)
 
 - Docker CLI/daemon is absent on the verification machine, so Compose runtime
   behavior — image pulls, the `migrate` service, container health checks, and
@@ -323,8 +324,10 @@ Deployment jobs and Docker image builds are intentionally not configured yet.
   [progress.md](progress.md).
 - No email delivery provider is integrated; in production, email verification
   and password reset tokens are currently discarded by `NoopTokenDelivery`.
-- The frontend is still the Phase 1 live readiness page; auth/profile screens,
-  CSRF handling in the client, and typed API client arrive in Phase 3.
-- Source connectors, retrieval, ranking, AI providers, job handlers, frontend
-  unit/E2E test frameworks, retention cleanup, and production security headers
-  do not exist yet.
+- The frontend is a static-exportable Next.js build (`next build` +
+  `next start`) that calls the backend through server-side rewrites. `BACKEND_URL`
+  is compiled at build time, so changing it requires a rebuild; auth cookies are
+  first-party on the frontend origin through the proxy.
+- Source connectors, retrieval, ranking, AI providers, job handlers, an in-repo
+  browser E2E suite, retention cleanup, and production security headers (CSP,
+  HSTS, frame restrictions) do not exist yet.

@@ -1,227 +1,230 @@
-# Phase 2 Progress and Verification
+# Phase 3 Progress and Verification
 
 **Date:** 2026-12-29
-**Phase:** 2 — Backend foundation
-**Status:** Complete for code, migrations, tests, and documentation. Compose
-runtime/image build and email delivery remain documented environment/scope
-limits. Phase 3 has **not** started and awaits user approval.
+**Phase:** 3 — Frontend foundation
+**Status:** Complete for code, checks, browser QA, and documentation. Docker
+runtime/image build, email delivery, remote CI execution, and retention cleanup
+remain documented environment/scope limits. Phase 4 has **not** started and
+awaits user approval.
 
 Phase 1 is archived in [phase-1-progress.md](phase-1-progress.md) (commit
-`a05f53c`).
+`a05f53c`) and Phase 2 in [phase-2-progress.md](phase-2-progress.md) (commit
+`eecabde`). No backend source changed in Phase 3.
 
 ## 1. Deliverables Checklist
 
-- [x] **Dependencies:** Alembic as a runtime dependency; `argon2-cffi`,
-      `email-validator`, and `pgvector` added; `dev` extra includes `httpx`;
-      `backend/uv.lock` updated (56 packages resolved).
-- [x] **SQLAlchemy models:** all 30 tables across
-      `identity`, `taxonomy`, `projects`, `personalization`, and `operations`
-      model modules; shared naming convention, UUID/timestamp mixins,
-      `StrEnum` vocabularies stored as `VARCHAR` with generated `CHECK`
-      constraints.
-- [x] **Alembic migrations:** async environment (`backend/alembic/env.py`) and
-      reversible revision `0001_initial_schema` creating all 30 tables,
-      35 `CHECK` constraints, HNSW cosine index on
-      `project_embeddings.embedding`, GIN index on generated
-      `projects.search_vector`, hash index on `project_sources.source_url`, and
-      supporting unique/foreign-key/index definitions. No tables are created at
-      application startup.
-- [x] **Taxonomy seed:** canonical definitions in `app/db/seed_data.py`,
-      idempotent `seed_taxonomy` in `app/db/seed.py`, and
-      `python -m app.cli seed-taxonomy` CLI. Seeds 8 academic branches,
-      34 specializations, 29 domains, 8 categories, 60 skills, 53
-      branch-domain mappings, and 96 specialization-domain mappings.
-- [x] **Security helpers:** Argon2id password hashing (`t=3`, `m=65536 KiB`,
-      `p=4`), constant-time verification wrapper, rehash support, opaque 256-bit
-      token generation, SHA-256 token/identifier hashing, and auth cookie
-      helpers.
-- [x] **Token delivery seam:** `NoopTokenDelivery` default,
-      `LoggingTokenDelivery` for non-production development, and configurable
-      production guards (`AUTH_DEV_LOG_TOKENS=true` and `COOKIE_SECURE=false`
-      are both refused when `APP_ENV=production`). No email provider yet.
-- [x] **Auth/session service and endpoints:** anti-enumeration registration
-      (202 generic), login (Argon2id + dummy hash timing + rehash + session
-      cookies), logout revocation, session lookup with sliding idle / fixed
-      absolute expiry, single-use email verification, generic password-reset
-      request, and reset confirmation that revokes all sessions.
-- [x] **CSRF and origin enforcement:** `X-CSRF-Token` must match the
-      `projectscout_csrf` cookie and the active session's stored CSRF hash for
-      authenticated mutations; auth mutations and CSRF-protected routes reject
-      disallowed `Origin` values and `Sec-Fetch-Site: cross-site`.
-- [x] **Rate limits:** PostgreSQL `rate_limit_counters` fixed-window limiter for
-      register/login/verify/reset flows with hashed IP/account bucket keys,
-      committed increments, `429 RATE_LIMITED`, `Retry-After`, and
-      `details.retry_after_seconds`; configurable `TRUSTED_PROXY_HOPS`.
-- [x] **Taxonomy/profile services and endpoints:** public
-      `GET /api/v1/taxonomies` and `GET /api/v1/branches`; authenticated
-      `GET/PUT /api/v1/me/profile`, `PUT /api/v1/me/skills`,
-      `PUT /api/v1/me/domains` with partial updates, branch/specialization
-      consistency (auto-clear on branch change), validation, and per-user
-      scoping.
-- [x] **Tests:** 64 backend unit tests and 38 PostgreSQL integration tests
-      covering migrations, schema constraints/FTS/pgvector, auth/session/token
-      flows, CSRF/origin, rate limits, profiles, taxonomy, seed idempotency,
-      and CLI.
-- [x] **Infrastructure:** Compose `migrate` one-shot service
-      (`alembic upgrade head && python -m app.cli seed-taxonomy`) with `api`
-      and `worker` depending on its successful completion; backend `Dockerfile`
-      copies `alembic.ini` and `alembic/`; `.env.example` and
-      `backend/.env.example` document Phase 2 settings; `dev_bootstrap.ps1`
-      next-step text updated.
-- [x] **Documentation:** [database.md](database.md), [api.md](api.md),
-      [security.md](security.md), [architecture.md](architecture.md),
-      [deployment.md](deployment.md), [evaluation.md](evaluation.md),
-      [phase-0-plan.md](phase-0-plan.md), `README.md`, and
-      `backend/README.md` updated to separate implemented Phase 2 behavior from
-      later-phase plans.
-- [ ] **Compose runtime and image build** on a Docker-capable host — **not
-      verified locally** because Docker CLI/daemon is absent. See
-      [Section 4](#4-environment-limitations).
-- [ ] **Email delivery provider** — out of Phase 2 scope; production email
-      verification and password reset cannot reach users until an adapter is
-      added.
+- [x] **Design system and theme:** Tailwind CSS 4 theme tokens and utilities in
+      `src/app/globals.css` for a “deep-space observatory” identity —
+      obsidian/navy surfaces, cyan/teal signal accents, indigo/orbit and
+      amber/ember highlights, fine grid and radial backdrops, glass panels,
+      Geist Sans/Mono typography, custom scrollbars, focus-visible rings,
+      skeleton shimmer, and restrained keyframe motion. All motion respects
+      `prefers-reduced-motion`.
+- [x] **Shared UI primitives:** `Button`/`buttonClasses` (six variants, four
+      sizes, loading state), `PasswordField` (visibility toggle), `Spinner`/
+      `Skeleton`, `StatePanel` (empty/error with retry), and `SegmentedControl`
+      (accessible radio group with roving tabindex and arrow-key navigation).
+- [x] **Typed API client:** `src/lib/api.ts` calls only same-origin
+      `/api/v1/*` with `credentials: "include"`, reads the JS-readable
+      `projectscout_csrf` cookie and attaches `X-CSRF-Token` on mutations, parses
+      the backend error envelope into `ApiError` (status, code, message,
+      request id, details, `Retry-After`), maps Pydantic field errors with
+      `fieldError`/`fieldErrorAt`, supports `AbortSignal`, and dispatches
+      `projectscout:session-expired` on 401 for authenticated endpoints.
+- [x] **Auth state and guards:** `AuthProvider` bootstraps from
+      `GET /api/v1/auth/session`, exposes login/register/logout/refresh, keeps
+      the session cookie server-only (`HttpOnly`), and clears state on
+      session-expired events. Workspace route guards are UX-only; the backend
+      remains the final authority for every request.
+- [x] **Live landing page:** new observatory hero, live taxonomy orbit (all
+      seeded branches plotted as interactive nodes with specializations,
+      related domains, and live counts from `GET /api/v1/taxonomies`), dark
+      “three information types” provenance rule, phase journey, live system
+      status panel (`GET /api/v1/health` + `/api/v1/ready`), and honest roadmap
+      cards marked planned vs live.
+- [x] **Real auth screens:** `/login`, `/register`, `/forgot-password`,
+      `/reset-password`, `/verify-email` with shared `AuthShell`, accessible
+      labels, inline validation, password-strength meter, rate-limit and
+      field-error messaging, generic anti-enumeration accepted panels, safe
+      `next` redirect sanitization, token prefill from query strings, and
+      single-use token error handling.
+- [x] **Workspace shell:** `/workspace` and `/workspace/profile` with desktop
+      sidebar, mobile header, mobile bottom navigation (Overview, Profile,
+      Sign out), user card with real email/verification/session-expiry data,
+      active-route highlighting, and Phase 4–7 roadmap items rendered as
+      non-interactive “not available yet” placeholders with screen-reader text.
+- [x] **Profile overview:** `/workspace` reads `GET /api/v1/me/profile` plus
+      taxonomy and renders the 11-signal completeness ring, next best step,
+      session and security details, academic snapshot, learning goals, saved
+      skills/domains, and live-vs-planned delivery horizon.
+- [x] **Profile builder:** `/workspace/profile` with three independently saved
+      sections — academic foundation and goals (`PUT /me/profile`), skills
+      (`PUT /me/skills`, search, proficiency, 50 limit), and interest domains
+      (`PUT /me/domains`, search, branch-related filter, 30 limit). Each section
+      tracks its own dirty state and saved snapshot, supports Reset, maps
+      backend field errors to inputs, warns on unload when dirty, and scrolls to
+      hash-targeted sections.
+- [x] **Honest states and fallbacks:** loading skeletons, empty states,
+      retryable error panels, inline toast notifications (`role="status"` /
+      `role="alert"`), custom 404, route error boundary, and global error
+      boundary. Planned features are labelled and non-interactive; no invented
+      projects, papers, datasets, URLs, or simulated results are shown.
+- [x] **Accessibility:** semantic landmarks and heading order, accessible names
+      that include visible text, WAI-ARIA radio-group keyboard support, labelled
+      form fields and error associations, keyboard-focusable scroll regions,
+      valid definition lists, visible focus rings, and reduced-motion support.
+      Automated axe-core scans report **0 violations** across 12 page states.
+- [x] **Unit tests:** Vitest configuration (`vitest.config.mts`, node
+      environment with lightweight DOM stubs) and 50 tests across
+      `validation.test.ts`, `profile.test.ts`, and `api.test.ts`; `npm run test`
+      added to `package.json` and the CI frontend job.
+- [x] **Documentation:** `README.md`, `frontend/README.md`,
+      [api.md](api.md), [security.md](security.md),
+      [architecture.md](architecture.md), [deployment.md](deployment.md),
+      [evaluation.md](evaluation.md), and [phase-0-plan.md](phase-0-plan.md)
+      updated; Phase 2 record archived as
+      [phase-2-progress.md](phase-2-progress.md).
+- [ ] **Compose runtime and image build** on a Docker-capable host — not
+      verified locally because Docker CLI/daemon is absent (carried over from
+      Phase 2; see [Section 4](#4-environment-limitations-and-remaining-limits)).
+- [ ] **Email delivery provider** — out of scope; verification and reset tokens
+      are only available through the dev-only logger in local development.
+- [ ] **Remote GitHub Actions run** — no remote/push in this environment; CI
+      YAML was syntax-checked and updated with the frontend unit test step.
 
 ## 2. Environment Used
 
 | Item | Value |
 | --- | --- |
 | OS / shell | Windows, PowerShell |
-| Backend | `.venv` Python **3.12.16**; `uv 0.14.0` via `python -m uv`; 56 packages resolved |
-| Local database | `pgserver 0.1.4` (optional `localdb` extra) bundling **PostgreSQL 16.2** with **pgvector 0.6.2**, data directory under `D:\Temp` to conserve C: space |
-| Docker | **Not installed** (no Compose runtime or image build) |
-| Frontend re-check | Node `v26.3.1`, npm `11.16.0` (existing Phase 1 app, unchanged) |
+| Repo | `C:\Users\DELL\Documents\ProjectScout` (git) |
+| Frontend | Next.js **16.5.3** (App Router, Turbopack build), React **19.3.1**, TypeScript, Tailwind CSS **4.3.3**, lucide-react, Geist; Node **v26.3.1**, npm **11.16.0** |
+| Backend | `.venv` Python **3.12.16**, FastAPI/Uvicorn unchanged from Phase 2 |
+| Local database | `pgserver` PostgreSQL **16.2** + pgvector **0.6.2**; data/logs under `D:\Temp` to conserve C: space |
+| Browser QA | System Chrome driven by `playwright-core` + `axe-core` installed under `D:\Temp\qa` (not added to the repository) |
+| Docker | **Not installed** (Compose runtime/image build still unverified locally) |
 
 ## 3. Verification Results
 
-### Backend static checks and tests
+### Static checks and unit tests
 
 | Check | Result |
 | --- | --- |
-| `python -m uv lock --check` (from `backend/`) | PASS — lockfile up to date (56 packages resolved, exit 0). |
-| `.\.venv\Scripts\ruff.exe check .` | PASS — all checks passed. |
-| `.\.venv\Scripts\ruff.exe format --check .` | PASS — 65 files already formatted. |
-| `.\.venv\Scripts\mypy.exe app` | PASS — no issues in 42 source files (strict). |
-| `.\.venv\Scripts\python.exe -m pytest tests\unit -q` | PASS — **64 passed** in 9.87 s, no database required. |
-| `TEST_DATABASE_URL=... python -m pytest tests\integration -q` | PASS — **38 passed** in 73.02 s against live PostgreSQL 16.2 + pgvector 0.6.2. |
+| `npm run lint` | PASS — ESLint (Next.js Core Web Vitals + TypeScript + React Hooks rules). |
+| `npm run typecheck` | PASS — `next typegen` + `tsc --noEmit`. |
+| `npm run test` | PASS — **50 passed** in 3 files (API client, validation, profile draft/dirty/completeness logic) in ~2.3 s. |
+| `npm run build` (with `BACKEND_URL=http://127.0.0.1:8000`) | PASS — 11 static routes generated: `/`, `/_not-found`, `/forgot-password`, `/icon.svg`, `/login`, `/register`, `/reset-password`, `/verify-email`, `/workspace`, `/workspace/profile`. |
+| Backend checks | Unchanged from [phase-2-progress.md](phase-2-progress.md) (64 unit + 38 integration tests, Ruff, mypy); no backend source was modified. |
 
-Integration coverage includes:
+### Local stack and live browser QA
 
-- **Migrations/schema:** upgrade → downgrade to base → upgrade on an isolated
-  temporary database; all 30 tables plus `alembic_version`; `CHECK`/unique/range
-  enforcement; generated English `tsvector` query; `vector(384)` insert and
-  cosine query; model/migration parity.
-- **Auth/session/tokens:** generic 202 registration; duplicate registration
-  without token issuance; login before verification; hardened cookie flags and
-  hashed session/CSRF storage; uniform login failures; rehash of outdated
-  password hashes; logout revocation and cookie clearing; email verification
-  single-use/expiry/wrong-type and sibling-token consumption; reset request
-  generic response/rotation/weak-password/enforcement and session revocation;
-  sliding idle expiry and fixed absolute expiry; disabled-user rejection.
-- **CSRF/origin:** missing, mismatched, or forged CSRF tokens rejected on every
-  authenticated mutation; disallowed `Origin` and `Sec-Fetch-Site: cross-site`
-  rejected; CORS preflight allows `X-CSRF-Token` only for configured origins.
-- **Rate limits:** per-account login limit and account isolation; register IP
-  limit with persisted counters, `Retry-After`, and counter commit on blocked
-  requests; password-reset per-account limit; verify-email IP limit applied
-  before token validation; disable switch; trusted proxy hop resolution.
-- **Profiles/taxonomy:** empty overview; full/partial updates and explicit-null
-  clearing; branch-change specialization auto-clear; unknown/mismatched
-  taxonomy rejections without partial writes; skills/domains replacement,
-  ordering, limits, clearing, and cross-user isolation; public taxonomy counts
-  and ordering; branch endpoint parity; seed rerun preserving IDs and restoring
-  modified names/missing mappings; CLI JSON output.
-
-### Live database and CLI checks
+The production build was served with `next start` and proxied to a local
+Uvicorn instance (`APP_ENV=development`, `COOKIE_SECURE=false`,
+`AUTH_DEV_LOG_TOKENS=true`) backed by the migrated and seeded pgserver database.
 
 | Check | Result |
 | --- | --- |
-| `DATABASE_URL=... alembic current` | PASS — `0001_initial_schema (head)`. |
-| `DATABASE_URL=... alembic check` | PASS — `No new upgrade operations detected.` (exit 0). |
-| Catalog inspection | 31 base tables (30 application + `alembic_version`), 35 `CHECK` constraints. |
-| `DATABASE_URL=... python -m app.cli check-db` | PASS — `{"database": "ok", "pgvector": "ok", "pgvector_version": "0.6.2", "error": null}`. |
-| `DATABASE_URL=... python -m app.cli seed-taxonomy` (run twice) | PASS — both runs printed identical counts: `branches=8, specializations=34, domains=29, categories=8, skills=60, branch_domains=53, specialization_domains=96`. |
+| Local database provisioning | `alembic upgrade head` → `0001_initial_schema (head)`; `python -m app.cli check-db` OK (pgvector `0.6.2`); `seed-taxonomy` → 8 branches, 34 specializations, 29 domains, 8 categories, 60 skills, 53 branch-domain and 96 specialization-domain mappings. |
+| Same-origin proxy | `GET /api/v1/health` 200, `GET /api/v1/ready` 200 (`database: ok`, `pgvector: ok`), `GET /api/v1/auth/session` 401 anonymously, `GET /api/v1/taxonomies` 200 through `http://localhost:3000`. |
+| Desktop browser QA (1440×1000) | **15/15 steps passed**: landing with interactive orbit and 3 live service checks; anonymous `/workspace` and nested `/workspace/profile` guards; registration generic accepted panel; login cookies (`HttpOnly` session, JS-readable CSRF) and empty overview; profile builder full save across basics, skills, domains; independent dirty/saved states; Reset; reload persistence 11/11; overview reflects all saved data; email verification with dev token; sign out revocation; password reset with dev token, single-use replay rejection, old-password rejection, new-password login; 404; remaining auth pages. |
+| Mobile browser QA (390×844, touch, DPR 2) | **8/8 steps passed**: landing, login, workspace bottom navigation, signed-in landing header, profile builder sections, domain filter + skill add/reset interactions, 404, sign-out from bottom navigation; no horizontal overflow or unclipped elements outside the viewport. |
+| Accessibility (axe-core, WCAG 2.0/2.1 A/AA tags) | **0 violations** across 12 scans: landing (desktop + mobile + signed-in mobile), login (desktop + mobile), workspace empty/complete (desktop) and mobile, profile builder empty (desktop) and mobile, reset password, 404 mobile. |
+| Console/network health | 0 page errors. Only expected console notices: the intentional 400 on the single-use reset-token replay and the 404 route response. The desktop run also logs 4 benign `net::ERR_ABORTED` entries where client-side navigation canceled in-flight `/api/v1/health`, `/api/v1/ready`, and `icon.svg` requests; the mobile run logs none. |
+| Visual review | Screenshots reviewed for all desktop states and mobile landing/login/workspace/profile/404. Fixed a clipped sidebar “Phase 3” pill, a wrapping “Back to home” button on mobile auth pages, and clarified the hero phase badge. |
 
-### Real HTTP smoke test (Uvicorn + pgserver)
+QA scripts and screenshots live outside the repository under `D:\Temp\qa\`
+(`qa-desktop.mjs`, `qa-mobile.mjs`, `qa-desktop-report.json`,
+`qa-mobile-report.json`, `shots/`); no QA credentials, tokens, or artifacts are
+committed. Test accounts were created only in the temporary local database.
 
-Started `uvicorn app.main:app` on `127.0.0.1:8765` with `APP_ENV=development`,
-`COOKIE_SECURE=false`, `AUTH_DEV_LOG_TOKENS=true`, and the local database URL,
-then exercised the network path with an HTTP client:
+## 4. Environment Limitations and Remaining Limits
 
-| Step | Result |
-| --- | --- |
-| `GET /api/v1/health`, `/api/v1/ready`, `/api/v1/taxonomies` | `200`, `ready` with pgvector `0.6.2`, 8 branches. |
-| `POST /api/v1/auth/register` with allowed `Origin` | `202`, generic message; no token in response body; API log emitted `auth.dev_token_issued` and `auth.registered`. |
-| `POST /api/v1/auth/login` with same account | `200`; two `Set-Cookie` headers — `projectscout_session` `HttpOnly` + `SameSite=lax`, `projectscout_csrf` JS-readable; no token in JSON. |
-| `GET /api/v1/auth/session` | `200` with matching user. |
-| `PUT /api/v1/me/profile` without CSRF header | `403`. |
-| `PUT /api/v1/me/profile` with CSRF header, selected branch/specialization, goals, weekly hours | `200`; trimmed goals and matching specialization returned. |
-| `POST /api/v1/auth/logout` with CSRF header | `204`. |
-| `GET /api/v1/auth/session` after logout | `401`. |
-
-The smoke-created user was removed by the subsequent integration-suite cleanup
-(final `users=0`).
-
-### Frontend, infrastructure, and configuration
-
-| Check | Result |
-| --- | --- |
-| `frontend`: `npm run lint`, `npm run typecheck`, `npm run build` | PASS — no frontend source changed in Phase 2; Next.js 16.5.3 production build succeeds. The UI is still the Phase 1 live status page. |
-| `docker-compose.yml` and `.github/workflows/ci.yml` YAML parse | PASS — Compose services `api`, `db`, `migrate`, `worker`; workflow jobs `backend`, `compose`, `frontend`. Syntax/parse only, not Compose execution. |
-| `scripts/dev_bootstrap.ps1` PowerShell parser check | PASS — no parse errors after updating next-step guidance. |
-| Production configuration guards | Unit tests pass: `AUTH_DEV_LOG_TOKENS=true` and `COOKIE_SECURE=false` each raise validation errors when `APP_ENV=production`; idle TTL above absolute TTL rejected; rate limits must be positive; trusted proxy hops bounded `0..5`. |
-
-## 4. Environment Limitations
-
-- **Docker is absent on the verification machine.** Therefore these were not
-  executed locally: `docker compose up --build`, backend image build, pulling
-  `pgvector/pgvector:pg16`, the `migrate` service inside a container, container
-  health checks, volume initialization, and containerized API/worker startup.
-  Compose YAML was parsed and reviewed; `api`/`worker` depend on `migrate`
-  completing successfully, and CI includes `docker compose config --quiet`.
-  Run `docker compose up --build` on a Docker-capable host and check
-  `docker compose logs migrate` before relying on the Compose path.
-- **GitHub Actions has not been observed running** (no remote/push in this
-  environment); the workflow YAML parses and its backend commands match the
-  local commands above. Integration tests create/drop temporary databases and
-  require a database user with `CREATEDB` (the `pgvector/pgvector:pg16` service
-  superuser has it).
-- **Different local PostgreSQL build:** verification used bundled PostgreSQL
-  16.2 / pgvector 0.6.2 rather than the `pgvector/pgvector:pg16` image. Schema,
-  extension, and vector-index behavior are exercised on a real PostgreSQL 16 +
-  pgvector server, but the exact image is unverified locally.
-- **No email provider:** `NoopTokenDelivery` is the production default, so
-  verification and reset tokens are discarded unless an email adapter is added
-  later. `AUTH_DEV_LOG_TOKENS=true` is local-development-only and refused in
-  production.
-- **No retention cleanup:** expired sessions/tokens and old rate-limit rows
-  remain in the database until a cleanup job is added; expiry is enforced on
-  every use.
-- **Frontend scope:** no auth/profile UI, API client CSRF handling, or browser
-  verification of auth journeys exists yet (Phase 3). The Phase 1 status page
-  remains the only UI.
+- **Docker runtime and image build (carried from Phase 2).** Docker CLI/daemon
+  is absent on this machine, so `docker compose up --build`, container
+  migrations, health checks, and the backend image remain unverified locally.
+  Frontend changes do not alter Compose (no frontend service is containerized
+  yet). *Fix:* run `docker compose up --build` on a Docker-capable host or CI
+  runner, then smoke-test `/api/v1/ready`, login, and profile saves; add a CI
+  image-build job so this is checked on every push.
+- **Email delivery adapter (carried from Phase 2).** `NoopTokenDelivery` is the
+  production default and `AUTH_DEV_LOG_TOKENS=true` is local-only, so real users
+  cannot receive verification or reset links yet. *Fix:* implement an
+  email-provider adapter (SMTP or a transactional API such as Resend/Postmark)
+  behind the existing token-delivery seam, wire the URL templates to
+  `/verify-email?token=…` and `/reset-password?token=…`, keep the logging
+  adapter restricted to non-production, and test with a capturing fake. The
+  frontend pages already accept these links and prefill tokens.
+- **Remote CI execution.** GitHub Actions has not run because no remote/push is
+  configured. CI now includes backend checks, frontend lint/typecheck/tests/
+  build, and Compose config validation. *Fix:* push to GitHub, confirm the
+  workflow passes, and protect `main` with required checks.
+- **No browser E2E suite in the repository.** Phase 3 QA used an ad-hoc
+  Playwright + axe script against system Chrome under `D:\Temp\qa`. *Fix:* add
+  `@playwright/test` + `@axe-core/playwright` as dev dependencies, commit the
+  script as `frontend/e2e/` tests, and run them in CI against Compose or
+  service containers once Docker is available.
+- **No retention cleanup.** Expired sessions, tokens, and old rate-limit
+  counters remain in the database (expiry is enforced on use). *Fix:* add a
+  worker job or CLI maintenance command that deletes expired rows in bounded
+  batches and schedule it; cover it with an integration test.
+- **Frontend tests are unit-level plus external browser QA.** Vitest covers API
+  error/cookie handling, validation, and profile draft/completeness logic in a
+  node environment; React component tests with Testing Library are not set up.
+  *Fix:* add a DOM test environment for form/section components if the team
+  wants mutation-level UI regression tests; browser QA remains the end-to-end
+  gate.
+- **`BACKEND_URL` is compiled at build time.** Next.js rewrites bake the backend
+  origin into the build output; changing `BACKEND_URL` requires a rebuild (and
+  restart of `next start`). This is documented in the README and
+  `frontend/README.md`.
+- **Deferred by roadmap:** source connectors, project catalog, verified sources
+  UI, search/ranking, saved projects, comparisons, AI providers, gap analysis,
+  roadmaps, and job handlers are **not** implemented. They appear in the UI only
+  as labelled, non-interactive “planned” items with no simulated results.
 
 ## 5. Bugs and Adjustments Made During Verification
 
-- The token-delivery unit test initially captured no `INFO` event because the
-  test logging configuration filters lower levels at the structlog wrapper;
-  fixed by temporarily using an unfiltered bound-logger wrapper around the
-  capture, keeping application logging unchanged.
-- The migration integration test initially used nested transactions when
-  checking that invalid SQL statements fail; replaced with explicit
-  `async with engine.begin()` blocks so PostgreSQL transaction-abort behavior is
-  exercised correctly.
-- Integration cleanup using `TRUNCATE` took roughly three seconds per call on
-  the Windows `pgserver` instance; switched to cascading `DELETE` helpers
-  (`clear_dynamic_tables`), keeping tests fast and isolated.
-- Added the missing production guard refusing `COOKIE_SECURE=false` when
-  `APP_ENV=production` (with unit coverage) to match the security documentation.
-- Updated stale Phase 1 wording in `app/worker.py` and the migration docstring
-  so they describe Phase 2 schema/taxonomy work accurately.
+- **Toast live region:** the notifications container used `aria-label` on a
+  generic `div`, which is a prohibited ARIA attribute pattern; added
+  `role="region"` and kept `role="status"`/`role="alert"` on individual toasts.
+- **Brand links:** `aria-label="ProjectScout home"` omitted the visible
+  tagline/subtitle, tripping `label-content-name-mismatch`; removed the
+  redundant `aria-label` so visible text provides the accessible name.
+- **Orbit node buttons:** labels read “Explore {full name}” while the visible
+  node text is the short code (for example `CSE`); labels now include both
+  (“Explore CSE — Computer Science & Engineering”).
+- **Skill and domain toggle cards:** `aria-label` replaced the visible
+  description/badge text; removed the override and added screen-reader action
+  prefixes (“Add skill:”, “Remove skill:”, “Select domain:”, “Unselect domain:”),
+  so visible text remains part of each accessible name while `aria-pressed`
+  conveys state.
+- **Session definition list:** `<dt>`/`<dd>` were nested inside layout wrappers
+  and grouped rows contained icons/links; restructured each row so the group
+  `div` contains only `<dt>` and `<dd>`, with icons inside `<dt>` and actions
+  inside `<dd>`.
+- **Scrollable related-domains region:** the overflow list on the landing orbit
+  was not keyboard-focusable; added `tabIndex`, `role="group"`, an accessible
+  label, and a focus-visible ring. Overview skill/domain lists received the same
+  keyboard-scroll treatment.
+- **Sidebar brand pill clipping:** the “Phase 3” badge was pushed outside the
+  272 px sidebar by the brand lockup; added `min-w-0`/`shrink-0` so the subtitle
+  truncates and the badge stays visible.
+- **Mobile auth header:** “Back to home” wrapped to two lines at 390 px; pinned
+  it with `shrink-0 whitespace-nowrap` and allowed the brand subtitle to
+  truncate.
+- **Hero phase badge:** clarified “Phase 3 · 3 of 11” to “Phase 3 of 11”.
+- **QA environment notes (not app defects):** headless Chrome took 8–10 s on
+  its first cold navigation (subsequent loads ~0.7 s), so the QA scripts used
+  `--no-proxy-server` and a longer first-navigation timeout; PowerShell
+  redirection writes UTF-16LE logs, so the token reader decodes `utf16le`;
+  browser full-page screenshots paint fixed nav/toast elements at viewport
+  offsets, which the visual review accounted for.
 
-## 6. Phase 3 Entry Gate
+## 6. Phase 4 Entry Gate
 
-Phase 3 (frontend foundation: design system, real auth/profile screens against
-the implemented API, app shell, typed API client with cookie/CSRF handling, and
-honest loading/empty/error states) **must not start until the user approves
-it**. The Phase 2 API contracts in [api.md](api.md) and security rules in
-[security.md](security.md) are the reference for that work.
+Phase 4 (source connectors: GitHub, arXiv, and Hugging Face connectors with
+caching, rate limits, provenance, deduplication, worker jobs, and fixtures)
+**must not start until the user approves it**. The approved scope and exit
+criteria are in [phase-0-plan.md](phase-0-plan.md); product rules (no invented
+sources, preserved `retrieved_at`, separation of source facts, estimates, and AI
+content) continue to apply.

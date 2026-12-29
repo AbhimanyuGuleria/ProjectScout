@@ -320,7 +320,22 @@ authenticated profile/skills/domains APIs with branch-specialization
 consistency; unit and PostgreSQL integration tests; updated Compose `migrate`
 service and environment examples.
 
-Not implemented yet: frontend auth/profile UI, connectors, project ingestion,
-embeddings, hybrid search, ranking, saved projects, comparisons, AI providers,
-gap analysis, roadmaps, the jobs claiming loop/handlers, or email delivery.
-These are intentionally left for later phases.
+## 9. Phase 3 Boundaries (Frontend Foundation)
+
+Implemented: Tailwind CSS 4 “deep-space observatory” design system and shared
+accessible UI primitives; typed same-origin API client (`src/lib/api.ts`) with
+cookie credentials, CSRF header on mutations, error-envelope parsing, and
+session-expired events; client-side `AuthProvider` bootstrap from
+`GET /api/v1/auth/session`; landing page with live taxonomy orbit and
+health/readiness status; real auth screens (`/login`, `/register`,
+`/forgot-password`, `/reset-password`, `/verify-email`); workspace shell with
+desktop sidebar and mobile bottom navigation; `/workspace` overview and
+`/workspace/profile` independent section saves; custom 404, error, and global
+error boundaries; Vitest unit tests wired into CI.
+
+No backend source changed in Phase 3. Not implemented yet: email delivery,
+source connectors, project ingestion, embeddings, hybrid search, ranking, saved
+projects, comparisons, AI providers, gap analysis, roadmaps, the jobs claiming
+loop/handlers, retention cleanup, production security headers, or an in-repo
+browser E2E suite. These are intentionally left for later phases and appear in
+the UI only as labelled “planned” items.

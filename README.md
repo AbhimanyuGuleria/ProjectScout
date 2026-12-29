@@ -8,14 +8,15 @@ designed to help students discover real projects from GitHub, arXiv, and Hugging
 Face, compare options, and plan learning roadmaps without invented sources or
 links.
 
-> **Current status: Phase 2 — Backend foundation complete.** The 30-table
-> PostgreSQL + pgvector schema, reversible Alembic migrations, taxonomy seeding,
-> cookie-based authentication with CSRF protection and rate limits, and
-> student-profile APIs are implemented and tested. The frontend is still the
-> Phase 1 live status page. Source connectors, project catalog, search, ranking,
-> and AI features are **not** implemented yet. See
-> [docs/progress.md](docs/progress.md) for verification results and environment
-> limitations.
+> **Current status: Phase 3 — Frontend foundation complete.** The Next.js 16
+> app now includes the “deep-space observatory” design system, a live taxonomy
+> orbit and system-status landing page, real account flows (register, login,
+> logout, email verification, password reset), the authenticated workspace
+> shell, and an independently savable academic profile builder backed by the
+> Phase 2 API. Backend foundations from Phases 1–2 are unchanged. Source
+> connectors, project catalog, search, ranking, and AI features are **not**
+> implemented yet. See [docs/progress.md](docs/progress.md) for verification
+> results and environment limitations.
 
 ## What works now
 
@@ -43,26 +44,33 @@ links.
 - **Worker skeleton:** `python -m app.worker` verifies database connectivity on
   a heartbeat. The `jobs` table exists; the job-claiming loop and handlers are
   not implemented yet.
-- **Next.js 16 frontend:** polished Phase 1 status page calling same-origin
-  `/api/v1/health` and `/api/v1/ready` through the server-side `BACKEND_URL`
-  rewrite. Auth/profile screens are Phase 3 work.
+- **Next.js 16 frontend (Phase 3):** design system and theme, interactive live
+  taxonomy orbit, real auth screens (login, register, forgot/reset password,
+  verify email), typed same-origin API client with cookie/CSRF handling,
+  workspace shell with desktop sidebar and mobile bottom navigation, profile
+  overview with completeness tracking, and a three-section profile builder
+  (academic basics/goals, skills, interest domains) with independent saves,
+  validation, dirty tracking, and honest loading/empty/error/404 states. QA
+  passed in desktop and mobile Chrome with zero axe-core violations.
 - **Infrastructure:** `docker-compose.yml` with `db` (pgvector/pgvector:pg16),
   one-shot `migrate` (Alembic + taxonomy seed), `api`, and `worker`; non-root
   backend `Dockerfile`; PostgreSQL init script; pinned lockfiles; GitHub
-  Actions CI skeleton.
-- **Tests and checks:** 64 backend unit tests and 38 PostgreSQL integration
-  tests, Ruff, strict mypy, frontend ESLint/TypeScript/build, and Compose config
-  validation in CI.
+  Actions CI (backend checks, frontend lint/typecheck/tests/build, Compose
+  config validation).
+- **Tests and checks:** 64 backend unit tests, 38 PostgreSQL integration tests,
+  50 frontend Vitest unit tests, Ruff, strict mypy, frontend
+  ESLint/TypeScript/build, and Compose config validation in CI.
 
-Not yet available: frontend auth/profile UI, email delivery, source connectors,
-embeddings, hybrid search, ranking, saved projects, comparisons, AI providers,
-gap analysis, roadmaps, and the background job loop. These are later phases.
+Not yet available: email delivery, source connectors, project catalog, verified
+sources UI, embeddings, hybrid search, ranking, saved projects, comparisons, AI
+providers, gap analysis, roadmaps, and the background job loop. These are later
+phases and appear in the UI only as labelled, non-interactive roadmap items.
 
 ## Stack
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4 (shadcn/ui planned in Phase 3) |
+| Frontend | Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS 4, lucide-react, Geist, Vitest; custom accessible primitives |
 | Backend | FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2 async, asyncpg, Alembic, argon2-cffi, structlog, Uvicorn |
 | Database | PostgreSQL 16 + pgvector; `vector(384)` column and HNSW index ready for `BAAI/bge-small-en-v1.5` |
 | Worker | Same Python codebase, separate process; `jobs` table with `FOR UPDATE SKIP LOCKED` claiming designed for later phases |
@@ -82,14 +90,16 @@ gap analysis, roadmaps, and the background job loop. These are later phases.
 │   ├── pyproject.toml       Dependencies, tools, optional dev/localdb extras
 │   └── uv.lock              Locked backend dependencies
 ├── frontend/
-│   ├── src/app/             App Router layout, page, globals, icon
-│   ├── src/components/      Live system-status client component
+│   ├── src/app/             App Router routes: landing, auth pages, workspace, profile, fallbacks
+│   ├── src/components/      Auth forms, orbit/status, workspace shell & profile builder, UI primitives & providers
+│   ├── src/lib/             Typed API client, profile/completeness logic, validation, labels, unit tests
 │   ├── next.config.ts       `/api/v1/*` rewrite using server-only BACKEND_URL
+│   ├── vitest.config.mts    Vitest configuration
 │   └── package-lock.json    Locked frontend dependencies
 ├── docs/                    Approved plan, designs, diagrams, progress
 ├── infra/postgres/init/     One-time PostgreSQL `vector` extension initialization
 ├── scripts/                 dev_bootstrap.ps1 and optional local_db.py
-├── .github/workflows/ci.yml CI skeleton
+├── .github/workflows/ci.yml GitHub Actions CI (backend, frontend, Compose config)
 ├── docker-compose.yml       Local db + migrate + api + worker stack
 └── .env.example             Compose environment placeholders/defaults
 ```
@@ -127,8 +137,9 @@ What the commands do:
 - `npm run dev` serves Next.js at `http://localhost:3000` and forwards
   `/api/v1/*` to `BACKEND_URL` (default `http://localhost:8000`).
 
-Open `http://localhost:3000` for the live status page and
-`http://localhost:8000/docs` for interactive API documentation. Useful checks:
+Open `http://localhost:3000` for the ProjectScout app (landing page, auth,
+workspace, and profile builder) and `http://localhost:8000/docs` for interactive
+API documentation. Useful checks:
 
 ```powershell
 curl.exe http://localhost:8000/api/v1/health
@@ -160,12 +171,12 @@ You can also copy env files and install locked dependencies with:
 powershell -ExecutionPolicy Bypass -File .\scripts\dev_bootstrap.ps1
 ```
 
-> **Verification note:** The machine used to implement Phases 1–2 did not have
+> **Verification note:** The machine used to implement Phases 1–3 did not have
 > Docker installed, so Compose was YAML/semantics-reviewed and
-> **not executed** there. Migrations, seeding, auth, and readiness were verified
-> against a real local PostgreSQL 16 + pgvector instance via the optional
-> `pgserver` fallback below. Run Compose on a Docker-capable host (or let CI
-> validate its config) before relying on it. Details:
+> **not executed** there. Migrations, seeding, auth, the frontend, and readiness
+> were verified against a real local PostgreSQL 16 + pgvector instance via the
+> optional `pgserver` fallback below. Run Compose on a Docker-capable host (or
+> let CI validate its config) before relying on it. Details:
 > [docs/progress.md](docs/progress.md).
 
 ## Quick start without Docker (optional fallback)
@@ -247,6 +258,7 @@ Run frontend commands from `frontend/`:
 | --- | --- |
 | `npm run lint` | ESLint with Next.js Core Web Vitals and TypeScript rules. |
 | `npm run typecheck` | Generates Next.js route types (`next typegen`) and runs strict `tsc --noEmit`. |
+| `npm run test` | Vitest unit tests (50 tests) for the API client, validation, and profile draft/completeness logic; no backend needed. |
 | `npm run build` | Production Next.js build, including compiled rewrites. |
 | `npm run start` | Serve the production build (run `npm run build` first). |
 
@@ -306,30 +318,33 @@ configuration refuses `AUTH_DEV_LOG_TOKENS=true` and `COOKIE_SECURE=false`.
 - [Phase 0 plan](docs/phase-0-plan.md) — approved scope, architecture summary,
   roadmap, risks, and approval record.
 - [Architecture](docs/architecture.md) — system boundaries, request lifecycle,
-  runtime topology, backend modules, configuration, and Phase 2 boundaries.
+  runtime topology, backend modules, configuration, and Phase 2/3 boundaries.
 - [Database design](docs/database.md) — implemented 30-table schema, enums,
   constraints, indexes, seed data, provenance, and lifecycle notes.
 - [API design](docs/api.md) — implemented system/auth/taxonomy/profile
-  contracts and planned later-phase routes.
+  contracts, frontend integration, and planned later-phase routes.
 - [AI/ML methodology](docs/ai-ml-methodology.md) — embeddings, hybrid RRF
   retrieval, ranking weights, enrichment, AI provider interface, and grounding.
-- [Evaluation](docs/evaluation.md) — test layers through Phase 2, retrieval and
+- [Evaluation](docs/evaluation.md) — test layers through Phase 3, retrieval and
   ranking metrics, AI grounding and prompt-injection evaluation.
 - [Security](docs/security.md) — implemented foundation/auth/session/CSRF/rate
-  limit controls, limitations, and planned API/connector/AI safeguards.
+  limit/frontend controls, limitations, and planned API/connector/AI safeguards.
 - [Deployment](docs/deployment.md) — local Compose (with `migrate` service),
   Docker-less fallback, environment variables, and production direction.
-- [Progress](docs/progress.md) — Phase 2 checklist, verification evidence,
-  environment limitations, and next gate. Phase 1 record:
-  [docs/phase-1-progress.md](docs/phase-1-progress.md).
+- [Progress](docs/progress.md) — Phase 3 checklist, verification evidence,
+  environment limitations, and next gate. Earlier records:
+  [phase-2-progress.md](docs/phase-2-progress.md) and
+  [phase-1-progress.md](docs/phase-1-progress.md).
 - Mermaid sources: [`docs/diagrams/`](docs/diagrams/).
 
 ## Roadmap
 
-Phase 1 (foundation) and Phase 2 (backend foundation: models, migrations, auth,
-profile/taxonomy services, rate limits) are complete with the Docker runtime
-caveat documented in [docs/progress.md](docs/progress.md). **Phase 3 (frontend
-foundation) has not started** and awaits user approval. The full 11-phase
+Phase 1 (foundation), Phase 2 (backend foundation: models, migrations, auth,
+profile/taxonomy services, rate limits), and Phase 3 (frontend foundation:
+design system, auth screens, workspace shell, profile builder, typed API
+client) are complete with the Docker runtime and email-delivery caveats
+documented in [docs/progress.md](docs/progress.md). **Phase 4 (source
+connectors) has not started** and awaits user approval. The full 11-phase
 roadmap and estimated 8–12 week solo timeline are in
 [docs/phase-0-plan.md](docs/phase-0-plan.md).
 

@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Activity, Database, Globe, RefreshCw } from "lucide-react";
+
+import { cn } from "@/lib/utils";
 
 type HealthPayload = {
   status: "ok";
@@ -35,6 +38,7 @@ type ServiceRow = {
   state: ServiceState;
   summary: string;
   meta: string;
+  icon: ReactNode;
 };
 
 type Snapshot = {
@@ -49,38 +53,29 @@ const STATE_STYLES: Record<
 > = {
   operational: {
     label: "Operational",
-    dot: "bg-emerald-400",
-    badge: "border-emerald-400/30 bg-emerald-400/10 text-emerald-200",
+    dot: "bg-mint-400",
+    badge: "border-mint-400/25 bg-mint-400/[0.08] text-mint-300",
   },
   degraded: {
     label: "Degraded",
-    dot: "bg-amber-400",
-    badge: "border-amber-400/30 bg-amber-400/10 text-amber-200",
+    dot: "bg-ember-300",
+    badge: "border-ember-300/25 bg-ember-300/[0.08] text-ember-200",
   },
   unavailable: {
     label: "Unavailable",
     dot: "bg-rose-400",
-    badge: "border-rose-400/30 bg-rose-400/10 text-rose-200",
+    badge: "border-rose-400/25 bg-rose-400/[0.08] text-rose-200",
   },
   unknown: {
     label: "Unknown",
     dot: "bg-slate-400",
-    badge: "border-slate-400/30 bg-slate-400/10 text-slate-300",
+    badge: "border-white/10 bg-white/[0.04] text-slate-300",
   },
   checking: {
     label: "Checking",
-    dot: "bg-cyan-300",
-    badge: "border-cyan-300/30 bg-cyan-300/10 text-cyan-200",
+    dot: "bg-signal-300",
+    badge: "border-signal-300/25 bg-signal-300/[0.08] text-signal-200",
   },
-};
-
-const WEB_ROW: ServiceRow = {
-  id: "web",
-  label: "Web application",
-  endpoint: "GET /",
-  state: "operational",
-  summary: "Next.js is serving this page from the frontend deployment.",
-  meta: "Phase 1",
 };
 
 async function readJson<T>(
@@ -89,13 +84,24 @@ async function readJson<T>(
   if (settled.status === "rejected") {
     return null;
   }
-
   const response = settled.value;
   try {
     return { status: response.status, body: (await response.json()) as T };
   } catch {
     return { status: response.status, body: null };
   }
+}
+
+function buildWebRow(): ServiceRow {
+  return {
+    id: "web",
+    label: "Web application",
+    endpoint: "GET /",
+    state: "operational",
+    summary: "Next.js is serving this interface through its same-origin proxy.",
+    meta: "Phase 3",
+    icon: <Globe aria-hidden="true" className="size-4" />,
+  };
 }
 
 function buildApiRow(health: HttpResult<HealthPayload>): ServiceRow {
@@ -107,9 +113,9 @@ function buildApiRow(health: HttpResult<HealthPayload>): ServiceRow {
       state: "operational",
       summary: `${health.body.service} is responding.`,
       meta: `v${health.body.version} · ${health.body.environment}`,
+      icon: <Activity aria-hidden="true" className="size-4" />,
     };
   }
-
   return {
     id: "api",
     label: "API service",
@@ -117,6 +123,7 @@ function buildApiRow(health: HttpResult<HealthPayload>): ServiceRow {
     state: "unavailable",
     summary: "The API did not return a healthy response.",
     meta: health ? `HTTP ${health.status}` : "No response",
+    icon: <Activity aria-hidden="true" className="size-4" />,
   };
 }
 
@@ -124,6 +131,12 @@ function buildDataRow(
   health: HttpResult<HealthPayload>,
   ready: HttpResult<ReadyPayload>,
 ): ServiceRow {
+  const base = {
+    id: "data",
+    label: "PostgreSQL + pgvector",
+    endpoint: "GET /api/v1/ready",
+    icon: <Database aria-hidden="true" className="size-4" />,
+  };
   const payload = ready?.body;
 
   if (
@@ -132,9 +145,7 @@ function buildDataRow(
     payload.checks?.pgvector === "ok"
   ) {
     return {
-      id: "data",
-      label: "PostgreSQL + pgvector",
-      endpoint: "GET /api/v1/ready",
+      ...base,
       state: "operational",
       summary: "Database connectivity and vector search support are verified.",
       meta: payload.pgvector_version
@@ -150,11 +161,8 @@ function buildDataRow(
     } else if (payload.checks?.pgvector !== "ok") {
       summary = "PostgreSQL is reachable, but the pgvector extension is missing.";
     }
-
     return {
-      id: "data",
-      label: "PostgreSQL + pgvector",
-      endpoint: "GET /api/v1/ready",
+      ...base,
       state: "degraded",
       summary,
       meta: `HTTP ${ready?.status ?? 503}${payload.detail ? ` · ${payload.detail}` : ""}`,
@@ -163,9 +171,7 @@ function buildDataRow(
 
   if (health?.body?.status !== "ok") {
     return {
-      id: "data",
-      label: "PostgreSQL + pgvector",
-      endpoint: "GET /api/v1/ready",
+      ...base,
       state: "unknown",
       summary: "The API must be reachable before the database check can run.",
       meta: "Waiting on API",
@@ -173,9 +179,7 @@ function buildDataRow(
   }
 
   return {
-    id: "data",
-    label: "PostgreSQL + pgvector",
-    endpoint: "GET /api/v1/ready",
+    ...base,
     state: "degraded",
     summary: "The readiness endpoint returned an unexpected response.",
     meta: ready ? `HTTP ${ready.status}` : "No response",
@@ -196,17 +200,14 @@ async function fetchSnapshot(signal: AbortSignal): Promise<Snapshot> {
     headers: { Accept: "application/json" },
     signal,
   };
-
   const [healthSettled, readySettled] = await Promise.allSettled([
     fetch("/api/v1/health", requestInit),
     fetch("/api/v1/ready", requestInit),
   ]);
-
   const [health, ready] = await Promise.all([
     readJson<HealthPayload>(healthSettled),
     readJson<ReadyPayload>(readySettled),
   ]);
-
   return {
     checkedAt: formatCheckedAt(),
     api: buildApiRow(health),
@@ -214,46 +215,36 @@ async function fetchSnapshot(signal: AbortSignal): Promise<Snapshot> {
   };
 }
 
-function checkingRow(
-  id: string,
-  label: string,
-  endpoint: string,
-): ServiceRow {
-  return {
-    id,
-    label,
-    endpoint,
-    state: "checking",
+function checkingRow(id: "api" | "data"): ServiceRow {
+  const common = {
+    state: "checking" as const,
     summary: "Waiting for a live response from the service.",
     meta: "Pending",
   };
+  if (id === "api") {
+    return {
+      ...common,
+      id,
+      label: "API service",
+      endpoint: "GET /api/v1/health",
+      icon: <Activity aria-hidden="true" className="size-4" />,
+    };
+  }
+  return {
+    ...common,
+    id,
+    label: "PostgreSQL + pgvector",
+    endpoint: "GET /api/v1/ready",
+    icon: <Database aria-hidden="true" className="size-4" />,
+  };
 }
 
-function RefreshIcon({ spinning }: { spinning: boolean }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={`h-4 w-4 ${spinning ? "animate-spin" : ""}`}
-    >
-      <path d="M16.2 10a6.2 6.2 0 1 1-1.82-4.38" />
-      <path d="M16.2 3.8v3.6h-3.6" />
-    </svg>
-  );
-}
-
-export function SystemStatus() {
+export function SystemStatus({ className }: { className?: string }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-
     void fetchSnapshot(controller.signal)
       .then((next) => {
         if (!controller.signal.aborted) {
@@ -269,17 +260,14 @@ export function SystemStatus() {
           });
         }
       });
-
     return () => controller.abort();
   }, [refreshKey]);
 
   const isLoading = snapshot === null;
   const rows: ServiceRow[] = [
-    WEB_ROW,
-    snapshot?.api ??
-      checkingRow("api", "API service", "GET /api/v1/health"),
-    snapshot?.data ??
-      checkingRow("data", "PostgreSQL + pgvector", "GET /api/v1/ready"),
+    buildWebRow(),
+    snapshot?.api ?? checkingRow("api"),
+    snapshot?.data ?? checkingRow("data"),
   ];
 
   function handleRefresh() {
@@ -293,42 +281,44 @@ export function SystemStatus() {
   return (
     <section
       aria-labelledby="status-heading"
-      className="rounded-3xl border border-white/10 bg-slate-900/70 p-6 shadow-2xl shadow-black/30 backdrop-blur-sm sm:p-7"
+      className={cn("glass-panel rounded-3xl p-5 sm:p-6", className)}
     >
-      <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="flex items-center gap-2 text-xs font-semibold tracking-[0.2em] text-cyan-300 uppercase">
-            <span className="relative flex h-2 w-2" aria-hidden="true">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-60" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-300" />
+          <p className="eyebrow flex items-center gap-2 text-signal-300">
+            <span className="relative flex size-2" aria-hidden="true">
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-signal-300 opacity-60" />
+              <span className="relative inline-flex size-2 rounded-full bg-signal-300" />
             </span>
-            Live system status
+            Live system pulse
           </p>
           <h2
             id="status-heading"
-            className="mt-3 text-xl font-semibold tracking-tight text-white"
+            className="mt-2.5 text-xl font-semibold tracking-[-0.025em] text-white"
           >
-            Foundation readiness
+            Checks you can verify right now
           </h2>
           <p className="mt-1.5 max-w-md text-sm leading-6 text-slate-400">
-            Live checks against this deployment, routed through the same-origin
-            API proxy.
+            Read live from this deployment through the same-origin proxy. No
+            cached or simulated status.
           </p>
         </div>
-
         <button
           type="button"
           onClick={handleRefresh}
           disabled={isLoading}
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-100 transition hover:border-cyan-300/50 hover:bg-cyan-300/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-2 self-start rounded-full border border-white/12 bg-white/[0.045] px-3.5 text-[13px] font-medium text-slate-100 transition hover:border-signal-300/40 hover:bg-signal-300/[0.08] disabled:cursor-not-allowed disabled:opacity-60"
         >
-          <RefreshIcon spinning={isLoading} />
-          {isLoading ? "Checking…" : "Refresh status"}
+          <RefreshCw
+            aria-hidden="true"
+            className={cn("size-3.5", isLoading && "animate-spin")}
+          />
+          {isLoading ? "Checking…" : "Refresh"}
         </button>
       </div>
 
       <ul
-        className="mt-6 divide-y divide-white/10 border-y border-white/10"
+        className="mt-5 divide-y divide-white/[0.07] border-y border-white/[0.07]"
         aria-label="Service checks"
       >
         {rows.map((row) => {
@@ -336,48 +326,58 @@ export function SystemStatus() {
           return (
             <li
               key={row.id}
-              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
+              className="flex flex-col gap-2.5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
             >
               <div className="flex items-start gap-3">
                 <span
                   aria-hidden="true"
-                  className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${style.dot} ${
-                    row.state === "checking" ? "animate-pulse" : ""
-                  }`}
-                />
-                <div>
+                  className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/[0.035] text-slate-300"
+                >
+                  {row.icon}
+                </span>
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <p className="font-medium text-slate-50">{row.label}</p>
-                    <code className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+                    <p className="text-sm font-medium text-slate-50">{row.label}</p>
+                    <code className="rounded-md border border-white/[0.08] bg-ink-950/50 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
                       {row.endpoint}
                     </code>
                   </div>
-                  <p className="mt-1 text-sm leading-6 text-slate-400">
+                  <p className="mt-1 text-[13px] leading-5 text-slate-400">
                     {row.summary}
                   </p>
                 </div>
               </div>
-
-              <div className="flex shrink-0 items-center gap-3 pl-5 sm:flex-col sm:items-end sm:gap-1.5 sm:pl-0">
+              <div className="flex shrink-0 items-center gap-2.5 pl-11 sm:flex-col sm:items-end sm:gap-1 sm:pl-0">
                 <span
-                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${style.badge}`}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                    style.badge,
+                  )}
                 >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      style.dot,
+                      row.state === "checking" && "animate-pulse",
+                    )}
+                  />
                   {style.label}
                 </span>
-                <span className="text-xs text-slate-500">{row.meta}</span>
+                <span className="font-mono text-[10px] text-slate-500">{row.meta}</span>
               </div>
             </li>
           );
         })}
       </ul>
 
-      <div className="mt-4 flex flex-col gap-1.5 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mt-4 flex flex-col gap-1.5 text-[11px] text-slate-500 sm:flex-row sm:items-center sm:justify-between">
         <span aria-live="polite">
           {snapshot
             ? `Last checked at ${snapshot.checkedAt}`
             : "Running live checks…"}
         </span>
-        <span className="font-mono">same-origin /api/v1/* → FastAPI</span>
+        <span className="font-mono tracking-wide">same-origin /api/v1/* → FastAPI</span>
       </div>
     </section>
   );

@@ -1,11 +1,13 @@
 # Evaluation Approach
 
 **Status:** Strategy baseline. Phase 1 established static checks, unit tests,
-integration tests for PostgreSQL/pgvector, and a CI skeleton. Phase 2 adds
+integration tests for PostgreSQL/pgvector, and a CI skeleton. Phase 2 added
 migration round-trip/model-parity tests and database-backed integration coverage
 for auth, sessions, CSRF/origin checks, rate limiting, profiles, taxonomy
-seeding, and the CLI. Retrieval, ranking, connector, and AI evaluations are
-built in Phases 4–9.
+seeding, and the CLI. Phase 3 adds ESLint, strict TypeScript, production build,
+50 Vitest unit tests for the API client/validation/profile logic, and external
+browser QA in desktop and mobile Chrome with axe-core accessibility scans.
+Retrieval, ranking, connector, and AI evaluations are built in Phases 4–9.
 
 ## 1. Evaluation Goals
 
@@ -27,12 +29,12 @@ built in Phases 4–9.
 | Backend integration | PostgreSQL + pgvector extension, migration upgrade/downgrade/model-parity, constraint/index behavior, generated full-text search and pgvector queries, auth/session/verification/reset flows, CSRF/origin enforcement, rate limits, profile/skills/domains isolation, taxonomy APIs and idempotent seeding, CLI JSON output; later: connectors/retrieval/report flows | Runs on every PR with `pgvector/pgvector:pg16` service. |
 | Connector fixtures | Parse recorded/synthetic source payloads for GitHub, arXiv, and Hugging Face; rate-limit/backoff handling; normalization; provenance and `retrieved_at`; deduplication | Offline; fixture files are committed. Optional live smoke tests are non-gating. |
 | API/contract | Auth, validation, error codes, pagination, ownership checks, CSRF/cookie behavior (auth/profile covered in Phase 2; later resources added with their endpoints) | Integration/contract tests with isolated database state. |
-| Frontend | ESLint, TypeScript, production build, component/unit tests, accessibility checks, end-to-end critical journeys | Static gates on every PR; component/E2E tests arrive with frontend features (Phase 3+). |
+| Frontend | ESLint, strict TypeScript, production build, 50 Vitest unit tests for the API client, validation, and profile logic, plus external desktop/mobile Chrome QA with axe-core scans. |
 | End-to-end | Register/login, verify/reset (with email adapter test double), build profile, search, inspect evidence, save, compare, generate roadmap | Seeded dedicated test DB and stub AI/email adapters; no production data. |
 | Evaluation harness | Retrieval/ranking metrics, AI grounding checks, prompt-injection fixtures | Scheduled and before releases; reports archived in docs. |
 | Infrastructure | Compose config validation, Docker image build, health/readiness probes, migration run | CI and deployment checks (Compose runtime not yet executed locally; see progress). |
 
-## 3. Verification Scope Through Phase 2
+## 3. Verification Scope Through Phase 3
 
 ### Backend gates
 
@@ -84,7 +86,26 @@ built in Phases 4–9.
 Exact counts, commands, timings, and environment notes are recorded in
 [progress.md](progress.md). The current CI workflow runs the same backend gates
 against a `pgvector/pgvector:pg16` service container, plus frontend static
-checks and `docker compose config --quiet`.
+checks (ESLint, TypeScript, Vitest unit tests, production build) and
+`docker compose config --quiet`.
+
+### Phase 3 frontend coverage summary
+
+- **Static gates:** ESLint (`next/core-web-vitals` + TypeScript + React Hooks
+  rules), `next typegen && tsc --noEmit`, and the Next.js 16.5.3 production
+  build (11 static routes, cache components and partial prefetching enabled).
+- **Vitest unit tests (50):** API client URL/method/CSRF/error-envelope/
+  session-expired behavior, form and password validation helpers, and profile
+  draft/dirty/completeness logic.
+- **External browser QA (desktop 1440×1000 and mobile 390×844 with touch):**
+  landing orbit and live status, anonymous route guards with safe `next`
+  targets, registration generic panel, login and cookie flags, profile basics/
+  skills/domains saves, dirty tracking and Reset, reload persistence, overview
+  completeness, email verification and password reset with dev-logged tokens
+  (including single-use replay rejection and new-password login), 404 and
+  remaining auth pages, mobile bottom navigation, sign-out revocation, plus
+  axe-core scans with **0 violations** across 12 page states. Artifacts live
+  outside the repository and are not committed.
 
 ## 4. Retrieval and Ranking Evaluation (Phase 5, expanded in Phase 9)
 

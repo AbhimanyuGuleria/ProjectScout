@@ -1,0 +1,309 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowRight, CircleCheck, Mail } from "lucide-react";
+
+import { AuthHeading } from "@/components/auth/auth-shell";
+import { FormAlert } from "@/components/auth/form-feedback";
+import { useAuth } from "@/components/providers/auth-provider";
+import { Button, buttonClasses } from "@/components/ui/button";
+import { PasswordField, TextField } from "@/components/ui/password-field";
+import { api, describeError, fieldError, isApiError } from "@/lib/api";
+import {
+  isValidEmail,
+  normalizeEmail,
+  passwordChecks,
+  passwordStrength,
+  PASSWORD_MAX_LENGTH,
+} from "@/lib/validation";
+import { cn } from "@/lib/utils";
+
+interface RegisterErrors {
+  email?: string;
+  password?: string;
+  confirm?: string;
+  form?: string;
+}
+
+function PasswordGuidance({ password }: { password: string }) {
+  const checks = passwordChecks(password);
+  const strength = passwordStrength(password);
+  const strengthMeta = {
+    empty: { label: "Enter a password", bars: 0, color: "bg-white/10" },
+    weak: { label: "Below policy", bars: 1, color: "bg-rose-400" },
+    fair: { label: "Meets policy", bars: 2, color: "bg-ember-300" },
+    strong: { label: "Strong", bars: 3, color: "bg-mint-400" },
+  }[strength];
+
+  return (
+    <div className="mt-3 rounded-2xl border border-white/[0.07] bg-ink-950/40 p-3.5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-1 items-center gap-1">
+          {[1, 2, 3].map((segment) => (
+            <span
+              key={segment}
+              className={cn(
+                "h-1 flex-1 rounded-full transition-colors duration-300",
+                segment <= strengthMeta.bars ? strengthMeta.color : "bg-white/10",
+              )}
+            />
+          ))}
+        </div>
+        <span className="font-mono text-[10px] tracking-[0.1em] text-slate-400 uppercase">
+          {strengthMeta.label}
+        </span>
+      </div>
+      <ul className="mt-3 space-y-1.5">
+        {checks.map((check) => (
+          <li
+            key={check.id}
+            className={cn(
+              "flex items-center gap-2 text-xs transition-colors",
+              check.passed ? "text-mint-200" : "text-slate-500",
+            )}
+          >
+            <CircleCheck
+              aria-hidden="true"
+              className={cn(
+                "size-3.5 shrink-0 transition-opacity",
+                check.passed ? "opacity-100" : "opacity-35",
+              )}
+            />
+            <span>
+              {check.label}
+              {check.required ? "" : " (optional)"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function RegisterForm() {
+  const router = useRouter();
+  const { status } = useAuth();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [errors, setErrors] = useState<RegisterErrors>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [acceptedMessage, setAcceptedMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (status === "authenticated" && !acceptedMessage) {
+      router.replace("/workspace");
+    }
+  }, [status, acceptedMessage, router]);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting) {
+      return;
+    }
+
+    const nextErrors: RegisterErrors = {};
+    const normalizedEmail = normalizeEmail(email);
+    if (!normalizedEmail) {
+      nextErrors.email = "Enter your email address.";
+    } else if (!isValidEmail(normalizedEmail)) {
+      nextErrors.email = "Enter a valid email address.";
+    }
+
+    const checks = passwordChecks(password);
+    if (!password) {
+      nextErrors.password = "Choose a password.";
+    } else if (password.length > PASSWORD_MAX_LENGTH) {
+      nextErrors.password = "Passwords can be at most 128 characters.";
+    } else {
+      const failed = checks.find((check) => check.required && !check.passed);
+      if (failed) {
+        nextErrors.password =
+          failed.id === "length"
+            ? "Password must be 12–128 characters long."
+            : "Password must not be only whitespace.";
+      }
+    }
+
+    if (!confirm) {
+      nextErrors.confirm = "Re-enter your password.";
+    } else if (confirm !== password) {
+      nextErrors.confirm = "Passwords do not match.";
+    }
+
+    setErrors(nextErrors);
+    if (nextErrors.email || nextErrors.password || nextErrors.confirm) {
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await api.auth.register({
+        email: normalizedEmail,
+        password,
+      });
+      setAcceptedMessage(response.message);
+      setPassword("");
+      setConfirm("");
+    } catch (caught) {
+      if (isApiError(caught) && caught.status === 403) {
+        setErrors({ form: caught.message });
+      } else {
+        setErrors({
+          email: fieldError(caught, "email") ?? undefined,
+          password: fieldError(caught, "password") ?? undefined,
+          form: describeError(caught),
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (acceptedMessage) {
+    return (
+      <div className="glass-panel animate-fade-up rounded-[1.75rem] p-6 sm:p-8">
+        <span className="grid size-12 place-items-center rounded-2xl border border-mint-400/30 bg-mint-400/10 text-mint-300">
+          <CircleCheck aria-hidden="true" className="size-6" />
+        </span>
+        <p className="eyebrow mt-6 text-mint-300">Request accepted</p>
+        <h1 className="mt-2.5 text-2xl font-semibold tracking-[-0.03em] text-white">
+          Registration received
+        </h1>
+        <p className="mt-3 text-sm leading-6.5 text-slate-300">
+          {acceptedMessage}
+        </p>
+        <p className="mt-4 rounded-xl border border-white/[0.08] bg-ink-950/45 p-3.5 text-xs leading-5 text-slate-400">
+          You can sign in immediately—email verification is optional for access.
+          Verification and reset messages are only delivered when an email
+          provider is configured for this deployment.
+        </p>
+        <div className="mt-6 flex flex-col gap-2.5">
+          <Link
+            href="/login"
+            className={buttonClasses({ size: "lg", className: "w-full" })}
+          >
+            Continue to sign in
+            <ArrowRight aria-hidden="true" className="size-4" />
+          </Link>
+          <Link
+            href="/verify-email"
+            className={buttonClasses({
+              variant: "secondary",
+              size: "md",
+              className: "w-full",
+            })}
+          >
+            I have a verification token
+          </Link>
+        </div>
+        <p className="mt-5 text-center text-xs leading-5 text-slate-500">
+          Use the email and password you just chose on the sign-in screen.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="animate-fade-up">
+      <AuthHeading
+        kicker="Create your account"
+        title="Start with your academic compass"
+        description="One secure account for your profile, skills, and interests—ready for verified project discovery as it launches."
+      />
+
+      <form onSubmit={handleSubmit} noValidate className="space-y-5">
+        {errors.form ? <FormAlert message={errors.form} /> : null}
+
+        <TextField
+          label="Email address"
+          type="email"
+          name="email"
+          value={email}
+          onChange={(value) => {
+            setEmail(value);
+            if (errors.email || errors.form) {
+              setErrors((current) => ({ ...current, email: undefined, form: undefined }));
+            }
+          }}
+          autoComplete="email"
+          placeholder="you@university.edu"
+          icon={<Mail aria-hidden="true" className="size-3.5" />}
+          error={errors.email}
+          disabled={submitting}
+          inputMode="email"
+          autoCapitalize="none"
+          spellCheck={false}
+        />
+
+        <div>
+          <PasswordField
+            label="Password"
+            name="password"
+            value={password}
+            onChange={(value) => {
+              setPassword(value);
+              if (errors.password || errors.form) {
+                setErrors((current) => ({
+                  ...current,
+                  password: undefined,
+                  form: undefined,
+                }));
+              }
+            }}
+            autoComplete="new-password"
+            error={errors.password}
+            disabled={submitting}
+          />
+          <PasswordGuidance password={password} />
+        </div>
+
+        <PasswordField
+          label="Confirm password"
+          name="confirm_password"
+          value={confirm}
+          onChange={(value) => {
+            setConfirm(value);
+            if (errors.confirm || errors.form) {
+              setErrors((current) => ({
+                ...current,
+                confirm: undefined,
+                form: undefined,
+              }));
+            }
+          }}
+          autoComplete="new-password"
+          error={errors.confirm}
+          disabled={submitting}
+        />
+
+        <Button
+          type="submit"
+          size="lg"
+          loading={submitting}
+          loadingLabel="Creating account…"
+          className="w-full"
+        >
+          Create account
+          <ArrowRight aria-hidden="true" className="size-4" />
+        </Button>
+      </form>
+
+      <p className="mt-6 text-center text-sm text-slate-400">
+        Already have an account?{" "}
+        <Link
+          href="/login"
+          className="font-medium text-signal-300 transition hover:text-signal-100"
+        >
+          Sign in
+        </Link>
+      </p>
+      <p className="mt-3 text-center text-xs leading-5 text-slate-500">
+        By creating an account you agree to keep shared project sources
+        attributed when you use them.
+      </p>
+    </div>
+  );
+}
