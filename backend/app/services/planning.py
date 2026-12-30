@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -737,3 +737,37 @@ async def get_roadmap(
     return _hydrate_roadmap_read(
         roadmap, project_read.title, build_comparison_evidence([project_read])
     )
+
+
+async def delete_analysis_report(
+    db: AsyncSession,
+    user_id: UUID,
+    report_id: UUID,
+) -> None:
+    report = await db.scalar(
+        select(AnalysisReport).where(
+            AnalysisReport.id == report_id,
+            AnalysisReport.user_id == user_id,
+        )
+    )
+    if report is None:
+        raise AppError(code="NOT_FOUND", message="Analysis report not found.", status_code=404)
+    await db.execute(delete(AnalysisReport).where(AnalysisReport.id == report.id))
+    await db.commit()
+
+
+async def delete_roadmap(
+    db: AsyncSession,
+    user_id: UUID,
+    roadmap_id: UUID,
+) -> None:
+    roadmap = await db.scalar(
+        select(GeneratedRoadmap).where(
+            GeneratedRoadmap.id == roadmap_id,
+            GeneratedRoadmap.user_id == user_id,
+        )
+    )
+    if roadmap is None:
+        raise AppError(code="NOT_FOUND", message="Roadmap not found.", status_code=404)
+    await db.execute(delete(GeneratedRoadmap).where(GeneratedRoadmap.id == roadmap.id))
+    await db.commit()

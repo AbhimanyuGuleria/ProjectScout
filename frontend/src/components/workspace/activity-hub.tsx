@@ -143,9 +143,12 @@ export function ActivityHub() {
                   key={entry.id}
                   className="flex items-center justify-between gap-3 text-xs"
                 >
-                  <span className="truncate text-slate-200">
+                  <Link
+                    href={`/workspace/search?queryId=${encodeURIComponent(entry.id)}`}
+                    className="truncate text-slate-200 transition-colors hover:text-signal-200"
+                  >
                     {entry.query_text}
-                  </span>
+                  </Link>
                   <span className="shrink-0 font-mono text-[10px] text-slate-500">
                     {formatRelativeTime(entry.created_at)}
                   </span>

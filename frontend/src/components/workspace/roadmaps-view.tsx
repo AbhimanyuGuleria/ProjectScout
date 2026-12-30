@@ -10,6 +10,7 @@ import {
   ClipboardList,
   ExternalLink,
   Route,
+  Trash2,
 } from "lucide-react";
 
 import { useToast } from "@/components/providers/toast-provider";
@@ -47,7 +48,56 @@ export function RoadmapsView() {
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+
+  async function handleDeleteRoadmap(id: string) {
+    setDeletingId(id);
+    try {
+      await api.roadmaps.remove(id);
+      const remaining = roadmaps.filter((item) => item.id !== id);
+      setRoadmaps(remaining);
+      if (selectedRoadmapId === id) {
+        setSelectedRoadmapId(remaining[0]?.id ?? null);
+        if (remaining.length === 0) {
+          setRoadmapDetail(null);
+        }
+      }
+      toast({ tone: "success", title: "Roadmap deleted" });
+    } catch (caught) {
+      toast({
+        tone: "error",
+        title: "Could not delete roadmap",
+        description: describeError(caught),
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function handleDeleteReport(id: string) {
+    setDeletingId(id);
+    try {
+      await api.analysisReports.remove(id);
+      const remaining = reports.filter((item) => item.id !== id);
+      setReports(remaining);
+      if (selectedReportId === id) {
+        setSelectedReportId(remaining[0]?.id ?? null);
+        if (remaining.length === 0) {
+          setReportDetail(null);
+        }
+      }
+      toast({ tone: "success", title: "Gap report deleted" });
+    } catch (caught) {
+      toast({
+        tone: "error",
+        title: "Could not delete gap report",
+        description: describeError(caught),
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   function retryList() {
     setLoadingList(true);
@@ -276,6 +326,15 @@ export function RoadmapsView() {
                     <span className="rounded-full border border-ember-300/25 bg-ember-300/[0.08] px-3 py-1 font-mono text-[10px] tracking-[0.08em] text-ember-300 uppercase">
                       Heuristic estimates
                     </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={deletingId === roadmapDetail.id}
+                      onClick={() => void handleDeleteRoadmap(roadmapDetail.id)}
+                      aria-label="Delete roadmap"
+                    >
+                      <Trash2 aria-hidden="true" className="size-4 text-rose-300" />
+                    </Button>
                   </div>
 
                   <p className="mt-3 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5 text-xs text-slate-400">
@@ -382,15 +441,28 @@ export function RoadmapsView() {
               <Skeleton className="h-72 w-full rounded-3xl" />
             ) : (
               <section className="glass-panel rounded-3xl p-6">
-                <p className="eyebrow text-signal-300">Deterministic report</p>
-                <h2 className="mt-1 text-xl font-semibold text-white">
-                  <Link
-                    href={`/workspace/projects/${reportDetail.project_id}`}
-                    className="hover:text-signal-200"
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="eyebrow text-signal-300">Deterministic report</p>
+                    <h2 className="mt-1 text-xl font-semibold text-white">
+                      <Link
+                        href={`/workspace/projects/${reportDetail.project_id}`}
+                        className="hover:text-signal-200"
+                      >
+                        {reportDetail.project_title}
+                      </Link>
+                    </h2>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={deletingId === reportDetail.id}
+                    onClick={() => void handleDeleteReport(reportDetail.id)}
+                    aria-label="Delete gap report"
                   >
-                    {reportDetail.project_title}
-                  </Link>
-                </h2>
+                    <Trash2 aria-hidden="true" className="size-4 text-rose-300" />
+                  </Button>
+                </div>
                 <p className="mt-1.5 text-sm text-slate-300">
                   {reportDetail.content.summary}
                 </p>

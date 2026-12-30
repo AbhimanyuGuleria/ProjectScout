@@ -2,11 +2,11 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Response, status
 
 from app.api.deps import CsrfAuthDep, CurrentAuthDep, DbSessionDep
 from app.schemas.planning import RoadmapCreate, RoadmapListResponse, RoadmapRead
-from app.services.planning import create_roadmap, get_roadmap, list_roadmaps
+from app.services.planning import create_roadmap, delete_roadmap, get_roadmap, list_roadmaps
 
 router = APIRouter(prefix="/roadmaps", tags=["roadmaps"])
 
@@ -48,3 +48,17 @@ async def read_roadmap(
     db: DbSessionDep,
 ) -> RoadmapRead:
     return await get_roadmap(db, auth.user.id, roadmap_id)
+
+
+@router.delete(
+    "/{roadmap_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete an owned roadmap",
+)
+async def remove_roadmap(
+    roadmap_id: UUID,
+    auth: CsrfAuthDep,
+    db: DbSessionDep,
+) -> Response:
+    await delete_roadmap(db, auth.user.id, roadmap_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

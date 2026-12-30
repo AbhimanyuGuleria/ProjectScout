@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 
+import { Skeleton } from "@/components/ui/spinner";
 import { SearchExplorer } from "@/components/workspace/search-explorer";
 
 export const metadata: Metadata = {
@@ -9,5 +11,9 @@ export const metadata: Metadata = {
 };
 
 export default function WorkspaceSearchPage() {
-  return <SearchExplorer />;
+  return (
+    <Suspense fallback={<Skeleton className="h-72 w-full rounded-3xl" />}>
+      <SearchExplorer />
+    </Suspense>
+  );
 }

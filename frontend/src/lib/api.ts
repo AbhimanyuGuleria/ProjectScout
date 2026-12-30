@@ -402,6 +402,10 @@ export const api = {
         `/analysis-reports/${encodeURIComponent(reportId)}`,
         { signal },
       ),
+    remove: (reportId: string) =>
+      apiRequest<void>(`/analysis-reports/${encodeURIComponent(reportId)}`, {
+        method: "DELETE",
+      }),
   },
   roadmaps: {
     list: (signal?: AbortSignal) =>
@@ -419,6 +423,10 @@ export const api = {
     get: (roadmapId: string, signal?: AbortSignal) =>
       apiRequest<Roadmap>(`/roadmaps/${encodeURIComponent(roadmapId)}`, {
         signal,
+      }),
+    remove: (roadmapId: string) =>
+      apiRequest<void>(`/roadmaps/${encodeURIComponent(roadmapId)}`, {
+        method: "DELETE",
       }),
   },
 };

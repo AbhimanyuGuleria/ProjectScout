@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -80,6 +81,8 @@ function SearchSkeleton() {
 }
 
 export function SearchExplorer() {
+  const searchParams = useSearchParams();
+  const initialQueryId = searchParams.get("queryId");
   const taxonomy = useTaxonomy();
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState<number>(SEARCH_DEFAULT_LIMIT);
@@ -93,12 +96,34 @@ export function SearchExplorer() {
   const abortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
   const inFlightRef = useRef(false);
+  const replayedQueryIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!initialQueryId || replayedQueryIdRef.current === initialQueryId) {
+      return;
+    }
+    replayedQueryIdRef.current = initialQueryId;
+    const controller = new AbortController();
+    api.search
+      .get(initialQueryId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setQuery(res.query);
+          setResponse(res);
+          setSearchError(null);
+        }
+      })
+      .catch(() => {
+        // Ignore stale or unknown query replay IDs quietly.
+      });
+    return () => controller.abort();
+  }, [initialQueryId]);
 
   function resetFilters() {
     setFilters(emptySearchFilterDraft());

@@ -30,6 +30,7 @@ from app.models.enums import JobStatus
 from app.models.operations import Job
 from app.services import connectors as connector_service
 from app.services import embeddings as embedding_service
+from app.services import enrichment as enrichment_service
 from app.services.embeddings import EmbeddingError, get_embedding_provider
 
 logger = structlog.get_logger("projectscout.worker")
@@ -44,6 +45,8 @@ SUPPORTED_JOB_TYPES = frozenset(
         "huggingface_search",
         "embed_project",
         "embedding_backfill",
+        "enrich_project",
+        "enrichment_backfill",
     }
 )
 
@@ -114,6 +117,51 @@ async def dispatch_job(
     job_type: str,
     payload: object,
 ) -> dict[str, Any]:
+    if job_type == "enrich_project":
+        fields = _validate_payload_keys(
+            payload,
+            required={"project_id"},
+            optional={"force"},
+        )
+        project_id = _payload_uuid(fields["project_id"], field="project_id")
+        force = _payload_bool(fields.get("force", False), field="force")
+        enrich_summary = await enrichment_service.enrich_projects(
+            session,
+            project_ids=[project_id],
+            force=force,
+        )
+        return enrich_summary.to_dict()
+    if job_type == "enrichment_backfill":
+        fields = _validate_payload_keys(
+            payload,
+            required=set(),
+            optional={"project_ids", "limit", "force"},
+        )
+        enrich_project_ids: list[UUID] | None = None
+        if "project_ids" in fields:
+            raw_ids = fields["project_ids"]
+            if not isinstance(raw_ids, list):
+                raise _job_payload_error(
+                    "Job payload field 'project_ids' must be a list of UUID strings."
+                )
+            enrich_project_ids = [_payload_uuid(item, field="project_ids") for item in raw_ids]
+        raw_limit = fields.get("limit", 100)
+        if (
+            isinstance(raw_limit, bool)
+            or not isinstance(raw_limit, int)
+            or not 1 <= raw_limit <= 500
+        ):
+            raise _job_payload_error(
+                "Job payload field 'limit' must be an integer between 1 and 500."
+            )
+        force = _payload_bool(fields.get("force", False), field="force")
+        enrich_summary = await enrichment_service.enrich_projects(
+            session,
+            project_ids=enrich_project_ids,
+            limit=raw_limit,
+            force=force,
+        )
+        return enrich_summary.to_dict()
     if job_type == "embed_project":
         fields = _validate_payload_keys(
             payload,
