@@ -7,11 +7,17 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings
 from app.core.security import build_password_hasher
+from app.db.session import create_session_factory
 from app.main import create_app
 from tests.conftest import build_test_settings
 from tests.integration.support import (
@@ -52,6 +58,13 @@ async def db_engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(database_url, poolclass=NullPool)
     yield engine
     await engine.dispose()
+
+
+@pytest.fixture
+def session_factory(
+    db_engine: AsyncEngine,
+) -> async_sessionmaker[AsyncSession]:
+    return create_session_factory(db_engine)
 
 
 @pytest.fixture(autouse=True)

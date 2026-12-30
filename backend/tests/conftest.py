@@ -14,6 +14,7 @@ def build_test_settings(**overrides: object) -> Settings:
         "database_url": "postgresql+asyncpg://projectscout:projectscout@localhost:5432/projectscout",
         "cors_origins": ["http://localhost:3000"],
         "log_level": "WARNING",
+        "embedding_provider": "hashing",
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]

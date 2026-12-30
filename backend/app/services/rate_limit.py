@@ -9,6 +9,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +39,15 @@ def account_rate_rule(*, scope: str, email: str, limit: int, window_seconds: int
     digest = hash_identifier(email.strip().lower())[:32]
     return RateLimitRule(
         bucket_key=f"{scope}:account:{digest}",
+        limit=limit,
+        window_seconds=window_seconds,
+    )
+
+
+def user_rate_rule(*, scope: str, user_id: UUID, limit: int, window_seconds: int) -> RateLimitRule:
+    digest = hash_identifier(str(user_id))[:32]
+    return RateLimitRule(
+        bucket_key=f"{scope}:user:{digest}",
         limit=limit,
         window_seconds=window_seconds,
     )

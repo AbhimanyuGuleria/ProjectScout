@@ -99,7 +99,7 @@ function buildWebRow(): ServiceRow {
     endpoint: "GET /",
     state: "operational",
     summary: "Next.js is serving this interface through its same-origin proxy.",
-    meta: "Phase 3",
+    meta: "Phase 11",
     icon: <Globe aria-hidden="true" className="size-4" />,
   };
 }

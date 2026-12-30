@@ -1,0 +1,118 @@
+{
+  "dataset_version": "synthetic-eval-v1",
+  "synthetic_offline_fixture": true,
+  "note": "Offline deterministic regression fixture for comparing retrieval/ranking baselines. Not human-judged live web data; no BGE semantic quality claims.",
+  "projects": [
+    {
+      "id": "11111111-1111-1111-1111-111111111101",
+      "title": "Vision Transformer Image Classifier",
+      "summary": "PyTorch implementation of vision transformer training and evaluation for academic image classification.",
+      "description": "Supports CIFAR-10 and custom image datasets with attention visualization.",
+      "difficulty": "intermediate",
+      "duration": "1_to_3_months",
+      "hardware": "gpu",
+      "domains": ["computer-vision", "deep-learning"],
+      "technologies": ["python", "pytorch"]
+    },
+    {
+      "id": "11111111-1111-1111-1111-111111111102",
+      "title": "Academic RAG Citation Engine",
+      "summary": "Retrieval-augmented generation pipeline for searching scholarly papers with strict citation tracking.",
+      "description": "Combines pgvector cosine similarity and PostgreSQL full-text search with reciprocal rank fusion.",
+      "difficulty": "advanced",
+      "duration": "3_plus_months",
+      "hardware": "gpu",
+      "domains": ["natural-language-processing", "information-retrieval"],
+      "technologies": ["python", "postgresql"]
+    },
+    {
+      "id": "11111111-1111-1111-1111-111111111103",
+      "title": "Tiny Weather Forecast Notebook",
+      "summary": "Beginner-friendly time-series weather forecasting tutorial using pandas and scikit-learn.",
+      "description": "Runs on any laptop CPU with clean CSV preprocessing and evaluation metrics.",
+      "difficulty": "beginner",
+      "duration": "up_to_1_month",
+      "hardware": "basic",
+      "domains": ["data-science"],
+      "technologies": ["python", "pandas"]
+    },
+    {
+      "id": "11111111-1111-1111-1111-111111111104",
+      "title": "Rust Lock-Free Telemetry Collector",
+      "summary": "High-throughput systems metrics collector written in Rust with low-latency ring buffers.",
+      "description": "Benchmarks contention, memory layout, and structured event export on Linux and Windows.",
+      "difficulty": "advanced",
+      "duration": "1_to_3_months",
+      "hardware": "basic",
+      "domains": ["systems-engineering"],
+      "technologies": ["rust"]
+    },
+    {
+      "id": "11111111-1111-1111-1111-111111111105",
+      "title": "Medical Chest X-Ray Segmentation",
+      "summary": "Deep learning U-Net pipeline for image segmentation of chest X-ray datasets.",
+      "description": "Reports Dice score and calibration metrics for reproducible healthcare research.",
+      "difficulty": "intermediate",
+      "duration": "1_to_3_months",
+      "hardware": "gpu",
+      "domains": ["computer-vision", "healthcare-ai"],
+      "technologies": ["python", "pytorch"]
+    },
+    {
+      "id": "11111111-1111-1111-1111-111111111106",
+      "title": "Student Grade Analytics Dashboard",
+      "summary": "Interactive web dashboard visualizing exam distributions and attendance trends.",
+      "description": "Built for beginner data science courses with descriptive statistics and clean charts.",
+      "difficulty": "beginner",
+      "duration": "up_to_1_month",
+      "hardware": "none",
+      "domains": ["data-science"],
+      "technologies": ["python", "sql"]
+    }
+  ],
+  "queries": [
+    {
+      "id": "q-vision-transformer",
+      "query": "vision transformer image classification",
+      "profile": {"difficulty": "intermediate", "hardware": "gpu", "technologies": ["python", "pytorch"]},
+      "relevance": {
+        "11111111-1111-1111-1111-111111111101": 3,
+        "11111111-1111-1111-1111-111111111105": 1
+      }
+    },
+    {
+      "id": "q-rag-citations",
+      "query": "retrieval augmented generation scholarly papers pgvector citation",
+      "profile": {"difficulty": "advanced", "hardware": "gpu", "technologies": ["python", "postgresql"]},
+      "relevance": {
+        "11111111-1111-1111-1111-111111111102": 3
+      }
+    },
+    {
+      "id": "q-beginner-weather",
+      "query": "beginner weather forecasting pandas laptop",
+      "profile": {"difficulty": "beginner", "hardware": "basic", "technologies": ["python", "pandas"]},
+      "relevance": {
+        "11111111-1111-1111-1111-111111111103": 3,
+        "11111111-1111-1111-1111-111111111106": 1
+      }
+    },
+    {
+      "id": "q-rust-systems",
+      "query": "rust low latency telemetry collector ring buffer",
+      "profile": {"difficulty": "advanced", "hardware": "basic", "technologies": ["rust"]},
+      "relevance": {
+        "11111111-1111-1111-1111-111111111104": 3
+      }
+    },
+    {
+      "id": "q-medical-segmentation",
+      "query": "chest x-ray image segmentation deep learning",
+      "profile": {"difficulty": "intermediate", "hardware": "gpu", "technologies": ["python", "pytorch"]},
+      "relevance": {
+        "11111111-1111-1111-1111-111111111105": 3,
+        "11111111-1111-1111-1111-111111111101": 1
+      }
+    }
+  ]
+}

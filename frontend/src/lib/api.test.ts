@@ -279,6 +279,83 @@ describe("session expiry signal", () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it("dispatches on 401 for search endpoints", async () => {
+    const windowTarget = stubWindow();
+    const listener = vi.fn();
+    windowTarget.addEventListener(SESSION_EXPIRED_EVENT, listener);
+    mockFetch(async () =>
+      jsonResponse(
+        { error: { code: "UNAUTHENTICATED", message: "Sign in required." } },
+        401,
+      ),
+    );
+
+    await expect(
+      api.search.run({
+        query: "vision transformer",
+        limit: 10,
+        filters: {
+          branch_id: null,
+          category_id: null,
+          domain_ids: [],
+          technology_ids: [],
+          difficulty: null,
+          duration: null,
+          hardware: null,
+        },
+      }),
+    ).rejects.toMatchObject({ status: 401 });
+    await expect(api.search.get("query-123")).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("dispatches on 401 for Phase 6 project, saved, and comparison endpoints", async () => {
+    const windowTarget = stubWindow();
+    const listener = vi.fn();
+    windowTarget.addEventListener(SESSION_EXPIRED_EVENT, listener);
+    mockFetch(async () =>
+      jsonResponse(
+        { error: { code: "UNAUTHENTICATED", message: "Sign in required." } },
+        401,
+      ),
+    );
+
+    await expect(api.projects.get("proj-1")).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(api.savedProjects.list()).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(api.comparisons.list()).rejects.toMatchObject({ status: 401 });
+    await expect(
+      api.comparisons.generateSummary("comp-1"),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(listener).toHaveBeenCalledTimes(4);
+  });
+
+  it("dispatches on 401 for Phase 7 analysis report and roadmap endpoints", async () => {
+    const windowTarget = stubWindow();
+    const listener = vi.fn();
+    windowTarget.addEventListener(SESSION_EXPIRED_EVENT, listener);
+    mockFetch(async () =>
+      jsonResponse(
+        { error: { code: "UNAUTHENTICATED", message: "Sign in required." } },
+        401,
+      ),
+    );
+
+    await expect(api.analysisReports.list()).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(api.roadmaps.list()).rejects.toMatchObject({ status: 401 });
+    await expect(api.profile.dashboard()).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(listener).toHaveBeenCalledTimes(3);
+  });
+
   it("dispatches on 401 for logout", async () => {
     const windowTarget = stubWindow();
     const listener = vi.fn();
@@ -475,6 +552,65 @@ describe("api client surface", () => {
         url: "/api/v1/auth/verify-email",
         method: "POST",
         body: { token: "verify-token-value-1234567890" },
+      },
+    ]);
+  });
+
+  it("calls the search endpoints with the documented request shape", async () => {
+    const fetchMock = mockFetch(async (input) => {
+      if (String(input).endsWith("/search")) {
+        return jsonResponse({
+          query_id: "query-1",
+          query: "vision transformer",
+          filters: {},
+          embedding_model: null,
+          retrieval: { mode: "hybrid", degraded_reason: null },
+          results: [],
+          created_at: "2026-01-01T00:00:00Z",
+        });
+      }
+      return jsonResponse({
+        query_id: "query-1",
+        query: "vision transformer",
+        filters: {},
+        embedding_model: null,
+        retrieval: { mode: "hybrid", degraded_reason: null },
+        results: [],
+        created_at: "2026-01-01T00:00:00Z",
+      });
+    });
+    const payload = {
+      query: "vision transformer",
+      limit: 20,
+      filters: {
+        branch_id: "branch-cs",
+        category_id: null,
+        domain_ids: ["dom-ai"],
+        technology_ids: ["skill-py"],
+        difficulty: "advanced" as const,
+        duration: null,
+        hardware: null,
+      },
+    };
+
+    await api.search.run(payload);
+    await api.search.get("query/with space");
+
+    const calls = fetchMock.mock.calls.map(([url, init]) => ({
+      url,
+      method: init?.method,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    }));
+    expect(calls).toEqual([
+      {
+        url: "/api/v1/search",
+        method: "POST",
+        body: payload,
+      },
+      {
+        url: "/api/v1/search/query%2Fwith%20space",
+        method: "GET",
+        body: undefined,
       },
     ]);
   });

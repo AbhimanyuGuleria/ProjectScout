@@ -4,6 +4,35 @@ x-backend-env: &backend-env
   APP_ENV: development
   LOG_LEVEL: INFO
   DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-projectscout}:${POSTGRES_PASSWORD:-projectscout}@db:5432/${POSTGRES_DB:-projectscout}
+  # Optional source API tokens; empty values disable authenticated requests.
+  GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+  HUGGINGFACE_TOKEN: ${HUGGINGFACE_TOKEN:-}
+  # Phase 5 embeddings, retrieval, and ranking. The default
+  # `sentence_transformers` provider needs the optional ML runtime; without it
+  # search degrades to keyword-only and embedding jobs fail clearly.
+  EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-sentence_transformers}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
+  EMBEDDING_MODEL_REVISION: ${EMBEDDING_MODEL_REVISION:-main}
+  EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cpu}
+  EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-32}
+  EMBEDDING_MAX_DOCUMENT_CHARS: ${EMBEDDING_MAX_DOCUMENT_CHARS:-6000}
+  SEARCH_VECTOR_CANDIDATES: ${SEARCH_VECTOR_CANDIDATES:-30}
+  SEARCH_KEYWORD_CANDIDATES: ${SEARCH_KEYWORD_CANDIDATES:-30}
+  SEARCH_CANDIDATE_POOL_LIMIT: ${SEARCH_CANDIDATE_POOL_LIMIT:-50}
+  SEARCH_RRF_K: ${SEARCH_RRF_K:-60}
+  SEARCH_RATE_LIMIT_REQUESTS: ${SEARCH_RATE_LIMIT_REQUESTS:-30}
+  SEARCH_RATE_LIMIT_WINDOW_SECONDS: ${SEARCH_RATE_LIMIT_WINDOW_SECONDS:-60}
+  RANKING_FRESHNESS_HORIZON_DAYS: ${RANKING_FRESHNESS_HORIZON_DAYS:-730}
+  RANKING_WEIGHTS: ${RANKING_WEIGHTS:-}
+  # Phase 6 optional AI provider seam (disabled by default; no secrets committed).
+  AI_PROVIDER: ${AI_PROVIDER:-disabled}
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2}
+  OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+  OPENAI_MODEL: ${OPENAI_MODEL:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
 
 services:
   db:

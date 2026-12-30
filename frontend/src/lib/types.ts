@@ -119,6 +119,408 @@ export interface ValidationIssue {
   type: string;
 }
 
+export type RetrievalMode = "hybrid" | "keyword_only";
+export type ComponentStatus = "scored" | "no_preference" | "missing_evidence";
+export type SourceName = "github" | "arxiv" | "huggingface";
+
+export interface SearchFilters {
+  branch_id: string | null;
+  domain_ids: string[];
+  technology_ids: string[];
+  difficulty: DifficultyLevel | null;
+  duration: DurationBucket | null;
+  hardware: HardwareLevel | null;
+  category_id: string | null;
+}
+
+export interface SearchRequest {
+  query: string;
+  limit?: number;
+  filters?: Partial<SearchFilters>;
+}
+
+export interface ComponentScore {
+  status: ComponentStatus;
+  score: number | null;
+  weight: number;
+  active_weight: number;
+  contribution: number;
+}
+
+export interface KeywordEvidence {
+  query_terms: string[];
+  matched_terms: string[];
+}
+
+export interface SourceFacts {
+  source_count: number;
+  sources: string[];
+  completeness: number;
+  reliability: number;
+  recency: number | null;
+  age_days: number | null;
+  newest_source_at: string | null;
+}
+
+export interface ScoreBreakdown {
+  components: Record<string, ComponentScore>;
+  active_weight_total: number;
+  missing_evidence: string[];
+  no_preference: string[];
+  keyword: KeywordEvidence;
+  source_facts: SourceFacts;
+}
+
+export interface SearchSource {
+  id: string;
+  source: SourceName;
+  external_id: string;
+  source_url: string;
+  source_updated_at: string | null;
+  retrieved_at: string;
+  attribution: Record<string, unknown> | null;
+}
+
+export interface SearchTag {
+  id: string;
+  slug: string;
+  name: string;
+  derivation_method: string;
+  confidence: number | null;
+}
+
+export interface ProjectEnrichment {
+  difficulty_level: DifficultyLevel | null;
+  difficulty_confidence: number | null;
+  estimated_duration: DurationBucket | null;
+  duration_confidence: number | null;
+  hardware_level: HardwareLevel | null;
+  hardware_confidence: number | null;
+  enrichment_method: string | null;
+  enriched_at: string | null;
+}
+
+export interface SearchProject {
+  id: string;
+  title: string;
+  summary: string | null;
+  description: string | null;
+  primary_language: string | null;
+  license: string | null;
+  stars_count: number | null;
+  forks_count: number | null;
+  source_created_at: string | null;
+  source_updated_at: string | null;
+  published_at: string | null;
+  sources: SearchSource[];
+  technologies: SearchTag[];
+  domains: SearchTag[];
+  categories: SearchTag[];
+  enrichment: ProjectEnrichment;
+}
+
+export interface SearchResult {
+  id: string;
+  rank_position: number;
+  final_score: number;
+  score_contributions: ScoreBreakdown;
+  explanation: string | null;
+  project: SearchProject;
+}
+
+export interface RetrievalInfo {
+  mode: RetrievalMode;
+  degraded_reason: string | null;
+}
+
+export interface SearchResponse {
+  query_id: string;
+  query: string;
+  filters: SearchFilters;
+  embedding_model: string | null;
+  retrieval: RetrievalInfo;
+  results: SearchResult[];
+  created_at: string;
+}
+
+export interface ProjectDetail {
+  project: SearchProject;
+  is_saved: boolean;
+  saved_at: string | null;
+  view_count: number;
+  last_viewed_at: string | null;
+  evidence_ids: string[];
+}
+
+export interface ProjectView {
+  id: string;
+  project_id: string;
+  viewed_at: string;
+}
+
+export interface SavedProject {
+  project_id: string;
+  created_at: string;
+  project: SearchProject;
+}
+
+export interface SavedProjectsResponse {
+  items: SavedProject[];
+  total: number;
+}
+
+export type ComparisonCategory =
+  | "source_fact"
+  | "derived_tag"
+  | "heuristic_estimate";
+
+export interface ComparisonCellValue {
+  project_id: string;
+  display: string;
+  items: string[];
+  missing: boolean;
+  confidence: number | null;
+}
+
+export interface ComparisonMatrixRow {
+  key: string;
+  label: string;
+  category: ComparisonCategory;
+  values: ComparisonCellValue[];
+}
+
+export interface ComparisonEvidenceItem {
+  id: string;
+  kind: "project" | "source";
+  project_id: string;
+  label: string;
+  source: SourceName | null;
+  source_url: string | null;
+  retrieved_at: string | null;
+}
+
+export interface ComparisonHighlight {
+  project_id: string;
+  strengths: string[];
+  tradeoffs: string[];
+  evidence_ids: string[];
+}
+
+export interface ComparisonSummaryContent {
+  overview: string;
+  project_highlights: ComparisonHighlight[];
+  key_tradeoffs: string[];
+  evidence_gaps: string[];
+  evidence_ids: string[];
+}
+
+export type ComparisonSummaryStatus =
+  | "not_requested"
+  | "completed"
+  | "failed";
+
+export interface ComparisonSummary {
+  status: ComparisonSummaryStatus;
+  content: ComparisonSummaryContent | null;
+  provider: string | null;
+  model: string | null;
+  prompt_version: string | null;
+  schema_version: string | null;
+  evidence_refs: string[];
+  error_code: string | null;
+  error_message: string | null;
+  generated_at: string | null;
+}
+
+export interface ComparisonListItem {
+  id: string;
+  title: string | null;
+  project_ids: string[];
+  project_titles: string[];
+  summary_status: ComparisonSummaryStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ComparisonListResponse {
+  items: ComparisonListItem[];
+  total: number;
+}
+
+export interface ComparisonDetail {
+  id: string;
+  title: string | null;
+  projects: SearchProject[];
+  matrix: ComparisonMatrixRow[];
+  evidence: ComparisonEvidenceItem[];
+  summary: ComparisonSummary;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AnalysisType = "fit" | "gap" | "combined";
+export type GenerationStatus =
+  | "pending"
+  | "generating"
+  | "completed"
+  | "failed";
+
+export interface GapItem {
+  kind: "skill" | "domain" | "constraint";
+  item_id: string | null;
+  name: string;
+  status: "matched" | "missing" | "uncertain";
+  student_value: string | null;
+  project_value: string | null;
+  rationale: string;
+  evidence_ids: string[];
+}
+
+export interface AnalysisReportContent {
+  fit_score: number | null;
+  matched_count: number;
+  missing_count: number;
+  uncertain_count: number;
+  summary: string;
+  gaps: GapItem[];
+  evidence_gaps: string[];
+  ai_narrative: string | null;
+  ai_status: "not_requested" | "completed" | "unavailable" | "failed";
+  ai_error: string | null;
+}
+
+export interface AnalysisReport {
+  id: string;
+  project_id: string;
+  project_title: string;
+  report_type: AnalysisType;
+  status: GenerationStatus;
+  content: AnalysisReportContent | null;
+  evidence: ComparisonEvidenceItem[];
+  evidence_refs: string[];
+  provider: string | null;
+  model: string | null;
+  prompt_version: string | null;
+  schema_version: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface AnalysisReportListItem {
+  id: string;
+  project_id: string;
+  project_title: string;
+  report_type: AnalysisType;
+  status: GenerationStatus;
+  fit_score: number | null;
+  matched_count: number;
+  missing_count: number;
+  uncertain_count: number;
+  created_at: string;
+}
+
+export interface AnalysisReportListResponse {
+  items: AnalysisReportListItem[];
+  total: number;
+}
+
+export interface RoadmapMilestone {
+  order: number;
+  phase:
+    | "prerequisites"
+    | "foundation"
+    | "implementation"
+    | "validation"
+    | "wrap_up";
+  title: string;
+  estimated_hours: number;
+  estimated_weeks: string;
+  goals: string[];
+  checkpoint: string;
+  evidence_ids: string[];
+  is_heuristic_estimate: boolean;
+}
+
+export interface RoadmapContent {
+  summary: string;
+  weekly_hours: number;
+  target_duration: DurationBucket | null;
+  total_estimated_hours: number;
+  estimated_duration_label: string;
+  missing_skills: string[];
+  milestones: RoadmapMilestone[];
+  evidence_gaps: string[];
+  estimation_note: string;
+  ai_narrative: string | null;
+  ai_status: "not_requested" | "completed" | "unavailable" | "failed";
+  ai_error: string | null;
+}
+
+export interface Roadmap {
+  id: string;
+  project_id: string;
+  project_title: string;
+  status: GenerationStatus;
+  weekly_hours: number | null;
+  target_duration: DurationBucket | null;
+  content: RoadmapContent | null;
+  evidence: ComparisonEvidenceItem[];
+  evidence_refs: string[];
+  provider: string | null;
+  model: string | null;
+  prompt_version: string | null;
+  schema_version: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface RoadmapListItem {
+  id: string;
+  project_id: string;
+  project_title: string;
+  status: GenerationStatus;
+  total_estimated_hours: number | null;
+  milestone_count: number;
+  created_at: string;
+}
+
+export interface RoadmapListResponse {
+  items: RoadmapListItem[];
+  total: number;
+}
+
+export interface DashboardCounts {
+  saved_projects: number;
+  comparisons: number;
+  analysis_reports: number;
+  roadmaps: number;
+  searches: number;
+  project_views: number;
+}
+
+export interface RecentSearch {
+  id: string;
+  query_text: string;
+  embedding_model: string | null;
+  created_at: string;
+}
+
+export interface RecentProjectView {
+  project_id: string;
+  project_title: string;
+  viewed_at: string;
+}
+
+export interface DashboardResponse {
+  counts: DashboardCounts;
+  recent_searches: RecentSearch[];
+  recent_views: RecentProjectView[];
+}
+
 export interface ErrorEnvelope {
   error: {
     code: string;

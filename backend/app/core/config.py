@@ -1,9 +1,36 @@
 import json
 from functools import lru_cache
+from urllib.parse import urlsplit
 from typing import Annotated, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+RANKING_COMPONENT_KEYS: tuple[str, ...] = (
+    "semantic",
+    "keyword",
+    "branch",
+    "domain",
+    "technology",
+    "difficulty",
+    "duration",
+    "hardware",
+    "project_type",
+    "source_quality",
+)
+
+DEFAULT_RANKING_WEIGHTS: dict[str, float] = {
+    "semantic": 0.28,
+    "keyword": 0.08,
+    "branch": 0.14,
+    "domain": 0.10,
+    "technology": 0.14,
+    "difficulty": 0.07,
+    "duration": 0.05,
+    "hardware": 0.04,
+    "project_type": 0.03,
+    "source_quality": 0.07,
+}
 
 
 class Settings(BaseSettings):
@@ -52,6 +79,81 @@ class Settings(BaseSettings):
     password_reset_rate_limit_ip: int = Field(default=20, ge=1)
     password_reset_confirm_rate_limit_ip: int = Field(default=20, ge=1)
 
+    # Optional server-side source API tokens. Never expose these to the browser.
+    github_token: SecretStr | None = None
+    huggingface_token: SecretStr | None = None
+
+    # Connector cache, bounded outbound HTTP, and per-source rate limits.
+    connector_cache_enabled: bool = True
+    connector_cache_ttl_seconds: int = Field(default=3600, ge=1)
+    connector_http_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    connector_http_max_retries: int = Field(default=2, ge=0, le=10)
+    connector_http_backoff_base_seconds: float = Field(default=1.0, ge=0, le=60)
+    connector_http_max_backoff_seconds: float = Field(default=30.0, ge=0, le=300)
+    connector_http_max_response_bytes: int = Field(
+        default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024
+    )
+    connector_rate_limit_enabled: bool = True
+    github_rate_limit_requests: int = Field(default=60, ge=1)
+    github_rate_limit_window_seconds: int = Field(default=3600, ge=1)
+    arxiv_rate_limit_requests: int = Field(default=1, ge=1)
+    arxiv_rate_limit_window_seconds: int = Field(default=3, ge=1)
+    huggingface_rate_limit_requests: int = Field(default=60, ge=1)
+    huggingface_rate_limit_window_seconds: int = Field(default=60, ge=1)
+
+    # Worker claiming, leasing, heartbeat, and retry backoff.
+    worker_poll_interval_seconds: float = Field(default=2.0, ge=0.1, le=60)
+    worker_lease_seconds: int = Field(default=120, ge=10, le=3600)
+    worker_heartbeat_seconds: int = Field(default=30, ge=5, le=3600)
+    worker_retry_backoff_seconds: int = Field(default=30, ge=0, le=3600)
+    worker_retry_max_backoff_seconds: int = Field(default=3600, ge=0, le=86400)
+    worker_id: str | None = Field(default=None, max_length=100)
+
+    # Local embeddings and backfill (Phase 5). `sentence_transformers` is the
+    # production/local model runtime; `hashing` is a deterministic offline
+    # stand-in for tests and never allowed in production.
+    embedding_provider: Literal["sentence_transformers", "hashing"] = "sentence_transformers"
+    embedding_model: str = Field(default="BAAI/bge-small-en-v1.5", min_length=1, max_length=120)
+    embedding_model_revision: str = Field(default="main", min_length=1, max_length=64)
+    embedding_device: str = Field(default="cpu", min_length=1, max_length=32)
+    embedding_batch_size: int = Field(default=32, ge=1, le=256)
+    embedding_max_document_chars: int = Field(default=6000, ge=500, le=20000)
+
+    # Hybrid retrieval, RRF, and weighted ranking (Phase 5).
+    search_vector_candidates: int = Field(default=30, ge=1, le=200)
+    search_keyword_candidates: int = Field(default=30, ge=1, le=200)
+    search_candidate_pool_limit: int = Field(default=50, ge=1, le=200)
+    search_rrf_k: int = Field(default=60, ge=1, le=1000)
+    search_rate_limit_requests: int = Field(default=30, ge=1)
+    search_rate_limit_window_seconds: int = Field(default=60, ge=1)
+    ranking_freshness_horizon_days: int = Field(default=730, ge=1, le=3650)
+    ranking_weights: Annotated[dict[str, float], NoDecode] = Field(
+        default_factory=lambda: dict(DEFAULT_RANKING_WEIGHTS)
+    )
+
+    # Saved projects, comparisons, and optional grounded AI summaries (Phase 6).
+    project_view_rate_limit_requests: int = Field(default=120, ge=1)
+    project_view_rate_limit_window_seconds: int = Field(default=60, ge=1)
+    comparison_rate_limit_requests: int = Field(default=30, ge=1)
+    comparison_rate_limit_window_seconds: int = Field(default=60, ge=1)
+    summary_rate_limit_requests: int = Field(default=10, ge=1)
+    summary_rate_limit_window_seconds: int = Field(default=3600, ge=1)
+
+    # One provider seam for optional AI narratives. Disabled by default so no
+    # network or model dependency exists unless explicitly configured.
+    ai_provider: Literal["disabled", "ollama", "openai_compatible", "gemini"] = "disabled"
+    ai_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    ai_max_retries: int = Field(default=1, ge=0, le=3)
+    ai_max_output_tokens: int = Field(default=1200, ge=128, le=8192)
+    ai_max_context_chars: int = Field(default=12000, ge=1000, le=50000)
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = Field(default="llama3.2", max_length=120)
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = Field(default="", max_length=120)
+    openai_api_key: SecretStr | None = None
+    gemini_model: str = Field(default="gemini-2.0-flash", max_length=120)
+    gemini_api_key: SecretStr | None = None
+
     @model_validator(mode="after")
     def validate_auth_settings(self) -> "Settings":
         if self.session_idle_ttl_seconds > self.session_absolute_ttl_seconds:
@@ -63,6 +165,113 @@ class Settings(BaseSettings):
         if self.app_env == "production" and not self.cookie_secure:
             raise ValueError("COOKIE_SECURE must be enabled in production")
         return self
+
+    @model_validator(mode="after")
+    def validate_connector_and_worker_settings(self) -> "Settings":
+        if self.connector_http_max_backoff_seconds < self.connector_http_backoff_base_seconds:
+            raise ValueError(
+                "CONNECTOR_HTTP_MAX_BACKOFF_SECONDS must be at least "
+                "CONNECTOR_HTTP_BACKOFF_BASE_SECONDS"
+            )
+        if self.worker_retry_max_backoff_seconds < self.worker_retry_backoff_seconds:
+            raise ValueError(
+                "WORKER_RETRY_MAX_BACKOFF_SECONDS must be at least WORKER_RETRY_BACKOFF_SECONDS"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_retrieval_settings(self) -> "Settings":
+        if self.app_env == "production" and self.embedding_provider == "hashing":
+            raise ValueError("EMBEDDING_PROVIDER=hashing is not allowed in production")
+        total_weight = sum(self.ranking_weights.values())
+        if abs(total_weight - 1.0) > 1e-6:
+            raise ValueError("RANKING_WEIGHTS must sum to 1.0")
+        return self
+
+    @field_validator("ranking_weights", mode="before")
+    @classmethod
+    def parse_ranking_weights(cls, value: object) -> object:
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return dict(DEFAULT_RANKING_WEIGHTS)
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    "RANKING_WEIGHTS must be a JSON object of component weights"
+                ) from exc
+            value = parsed
+        if not isinstance(value, dict):
+            return value
+        merged: dict[str, object] = dict(DEFAULT_RANKING_WEIGHTS)
+        for key, raw_weight in value.items():
+            if not isinstance(key, str) or key not in RANKING_COMPONENT_KEYS:
+                raise ValueError(f"Unknown ranking weight component: {key!r}")
+            if isinstance(raw_weight, bool) or not isinstance(raw_weight, (int, float)):
+                raise ValueError(f"Ranking weight for {key!r} must be a number")
+            weight = float(raw_weight)
+            if not 0.0 <= weight <= 1.0:
+                raise ValueError(f"Ranking weight for {key!r} must be between 0 and 1")
+            merged[key] = weight
+        return merged
+
+    @model_validator(mode="after")
+    def validate_ai_settings(self) -> "Settings":
+        if self.app_env == "production" and self.ai_provider == "disabled":
+            return self
+        if self.ai_provider == "ollama" and not self.ollama_model.strip():
+            raise ValueError("OLLAMA_MODEL must be set when AI_PROVIDER=ollama")
+        if self.ai_provider == "openai_compatible" and not self.openai_model.strip():
+            raise ValueError("OPENAI_MODEL must be set when AI_PROVIDER=openai_compatible")
+        if self.ai_provider == "gemini":
+            if not self.gemini_model.strip():
+                raise ValueError("GEMINI_MODEL must be set when AI_PROVIDER=gemini")
+            if self.gemini_api_key is None:
+                raise ValueError("GEMINI_API_KEY must be set when AI_PROVIDER=gemini")
+        return self
+
+    @field_validator(
+        "github_token",
+        "huggingface_token",
+        "openai_api_key",
+        "gemini_api_key",
+        mode="before",
+    )
+    @classmethod
+    def normalize_optional_token(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
+    @field_validator("ollama_base_url", "openai_base_url")
+    @classmethod
+    def validate_ai_base_url(cls, value: str) -> str:
+        url = value.strip()
+        parsed = urlsplit(url)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("AI base URLs must be http(s) URLs without credentials, query, or fragment")
+        return url.rstrip("/")
+
+    @field_validator("worker_id", mode="before")
+    @classmethod
+    def normalize_worker_id(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
 
     @field_validator("database_url", mode="before")
     @classmethod

@@ -1,9 +1,23 @@
 import type {
+  AnalysisReport,
+  AnalysisReportListResponse,
+  ComparisonDetail,
+  ComparisonListResponse,
+  DashboardResponse,
+  DurationBucket,
   ErrorEnvelope,
   MessageResponse,
   PasswordResetResponse,
   ProfileOverview,
   ProfileUpdate,
+  ProjectDetail,
+  ProjectView,
+  Roadmap,
+  RoadmapListResponse,
+  SavedProject,
+  SavedProjectsResponse,
+  SearchRequest,
+  SearchResponse,
   SessionResponse,
   SkillSelection,
   TaxonomyResponse,
@@ -180,7 +194,19 @@ export async function apiRequest<T>(
     });
 
     const isProtectedResource =
-      path.startsWith("/me/") || path === "/auth/logout";
+      path.startsWith("/me/") ||
+      path === "/auth/logout" ||
+      path === "/search" ||
+      path.startsWith("/search/") ||
+      path.startsWith("/projects/") ||
+      path === "/saved-projects" ||
+      path.startsWith("/saved-projects/") ||
+      path === "/comparisons" ||
+      path.startsWith("/comparisons/") ||
+      path === "/analysis-reports" ||
+      path.startsWith("/analysis-reports/") ||
+      path === "/roadmaps" ||
+      path.startsWith("/roadmaps/");
     if (
       response.status === 401 &&
       isProtectedResource &&
@@ -296,6 +322,103 @@ export const api = {
       apiRequest<{ domains: TaxonomyTerm[] }>("/me/domains", {
         method: "PUT",
         body: { domain_ids: domainIds },
+      }),
+    dashboard: (signal?: AbortSignal) =>
+      apiRequest<DashboardResponse>("/me/dashboard", { signal }),
+  },
+  search: {
+    run: (payload: SearchRequest, signal?: AbortSignal) =>
+      apiRequest<SearchResponse>("/search", {
+        method: "POST",
+        body: payload,
+        signal,
+      }),
+    get: (queryId: string, signal?: AbortSignal) =>
+      apiRequest<SearchResponse>(`/search/${encodeURIComponent(queryId)}`, {
+        signal,
+      }),
+  },
+  projects: {
+    get: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<ProjectDetail>(`/projects/${encodeURIComponent(projectId)}`, {
+        signal,
+      }),
+    recordView: (projectId: string) =>
+      apiRequest<ProjectView>(
+        `/projects/${encodeURIComponent(projectId)}/views`,
+        { method: "POST" },
+      ),
+  },
+  savedProjects: {
+    list: (signal?: AbortSignal) =>
+      apiRequest<SavedProjectsResponse>("/saved-projects", { signal }),
+    save: (projectId: string) =>
+      apiRequest<SavedProject>("/saved-projects", {
+        method: "POST",
+        body: { project_id: projectId },
+      }),
+    remove: (projectId: string) =>
+      apiRequest<void>(`/saved-projects/${encodeURIComponent(projectId)}`, {
+        method: "DELETE",
+      }),
+  },
+  comparisons: {
+    list: (signal?: AbortSignal) =>
+      apiRequest<ComparisonListResponse>("/comparisons", { signal }),
+    create: (input: { project_ids: string[]; title?: string | null }) =>
+      apiRequest<ComparisonDetail>("/comparisons", {
+        method: "POST",
+        body: input,
+      }),
+    get: (comparisonId: string, signal?: AbortSignal) =>
+      apiRequest<ComparisonDetail>(
+        `/comparisons/${encodeURIComponent(comparisonId)}`,
+        { signal },
+      ),
+    remove: (comparisonId: string) =>
+      apiRequest<void>(`/comparisons/${encodeURIComponent(comparisonId)}`, {
+        method: "DELETE",
+      }),
+    generateSummary: (comparisonId: string) =>
+      apiRequest<ComparisonDetail>(
+        `/comparisons/${encodeURIComponent(comparisonId)}/summary`,
+        { method: "POST" },
+      ),
+  },
+  analysisReports: {
+    list: (signal?: AbortSignal) =>
+      apiRequest<AnalysisReportListResponse>("/analysis-reports", { signal }),
+    create: (input: {
+      project_id: string;
+      report_type?: "fit" | "gap" | "combined";
+      include_ai_narrative?: boolean;
+    }) =>
+      apiRequest<AnalysisReport>("/analysis-reports", {
+        method: "POST",
+        body: input,
+      }),
+    get: (reportId: string, signal?: AbortSignal) =>
+      apiRequest<AnalysisReport>(
+        `/analysis-reports/${encodeURIComponent(reportId)}`,
+        { signal },
+      ),
+  },
+  roadmaps: {
+    list: (signal?: AbortSignal) =>
+      apiRequest<RoadmapListResponse>("/roadmaps", { signal }),
+    create: (input: {
+      project_id: string;
+      weekly_hours?: number | null;
+      target_duration?: DurationBucket | null;
+      include_ai_narrative?: boolean;
+    }) =>
+      apiRequest<Roadmap>("/roadmaps", {
+        method: "POST",
+        body: input,
+      }),
+    get: (roadmapId: string, signal?: AbortSignal) =>
+      apiRequest<Roadmap>(`/roadmaps/${encodeURIComponent(roadmapId)}`, {
+        signal,
       }),
   },
 };

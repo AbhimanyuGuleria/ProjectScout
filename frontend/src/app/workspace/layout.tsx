@@ -9,7 +9,7 @@ import {
 export const metadata: Metadata = {
   title: "Workspace",
   description:
-    "Your ProjectScout workspace: academic profile, skills, interest domains, and session overview.",
+    "Your ProjectScout workspace: academic profile, ranked project search, skills, interest domains, and session overview.",
 };
 
 export default function WorkspaceLayout({

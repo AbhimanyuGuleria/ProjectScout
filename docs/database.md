@@ -1,8 +1,12 @@
 # Database Design
 
-**Status:** Implemented in Phase 2. The initial Alembic revision
-(`0001_initial_schema`) creates all 30 application tables, constraints, and
-indexes; the canonical taxonomy is seeded by `python -m app.cli seed-taxonomy`.
+**Status:** Schema implemented in Phase 2; Phase 4 activates the existing
+`jobs`, `connector_cache`, `projects`, and `project_sources` tables for source
+ingestion and background work, and Phase 5 activates `project_embeddings`,
+`search_queries`, and `search_results` for hybrid retrieval and search history.
+The initial Alembic revision (`0001_initial_schema`) creates all 30 application
+tables, constraints, and indexes; the canonical taxonomy is seeded by
+`python -m app.cli seed-taxonomy`. No Phase 4 or Phase 5 migration was needed.
 Future schema changes must use new reversible Alembic revisions.
 
 ## 1. Platform and Conventions
@@ -121,7 +125,7 @@ Canonical source file: [`diagrams/er.mmd`](diagrams/er.mmd).
 | --- | --- |
 | `projects` | Normalized canonical record. Source facts: `title`, `summary`, `description`, `primary_language`, `license`, `stars_count`, `forks_count`, `source_created_at`, `source_updated_at`, `published_at`. Separate heuristic fields: `difficulty_level`, `estimated_duration`, `hardware_level`, each with a nullable `0..1` confidence, plus `enrichment_method` and `enriched_at`. A generated `search_vector` (`tsvector`) combines `title`, `summary`, and `description` using the `english` configuration and is indexed with GIN. Counts and confidence ranges are checked. |
 | `project_sources` | One row per source occurrence: `project_id` (CASCADE), `source` (`github`/`arxiv`/`huggingface`), `external_id`, `source_url` (checked to start with `http://` or `https://`), `attribution`, `raw_payload`, source timestamps, and non-null `retrieved_at`. Unique `(source, external_id)`; indexed by `project_id`, `retrieved_at`, and a hash index on `source_url`. |
-| `project_embeddings` | `project_id` (CASCADE), `model`, `dimensions` (checked to equal `384`), `embedding vector(384)`, `content_hash`; unique `(project_id, model)`; HNSW index on `embedding` with `vector_cosine_ops`. |
+| `project_embeddings` | `project_id` (CASCADE), `model` (active embedding config key, max 160 chars), `dimensions` (checked to equal `384`), `embedding vector(384)`, `content_hash` (SHA-256 of the deterministic document text); unique `(project_id, model)`; HNSW index on `embedding` with `vector_cosine_ops`. Phase 5 writes L2-normalized vectors here keyed by provider config and skips unchanged content hashes unless forced. |
 | `project_technologies` | Composite primary key `(project_id, skill_id)`, `derivation_method`, optional `confidence` (`0..1`), `derived_at`; indexed by `skill_id`. |
 | `project_domains` | Composite primary key `(project_id, domain_id)`, `derivation_method`, optional `confidence` (`0..1`), `derived_at`; indexed by `domain_id`. |
 | `project_categories` | Composite primary key `(project_id, category_id)`, `derivation_method`, optional `confidence` (`0..1`), `derived_at`; indexed by `category_id`. |
@@ -130,8 +134,8 @@ Canonical source file: [`diagrams/er.mmd`](diagrams/er.mmd).
 
 | Table | Purpose and implementation notes |
 | --- | --- |
-| `search_queries` | `user_id` (CASCADE), `query_text`, `filters` JSONB, optional `embedding_model`, `created_at`; indexed by `(user_id, created_at)`. |
-| `search_results` | `search_query_id` and `project_id` (CASCADE), `rank_position` (> 0), `final_score` (`0..1`), `score_contributions` JSONB, optional `explanation`, `created_at`. Unique `(search_query_id, project_id)` and `(search_query_id, rank_position)`. |
+| `search_queries` | `user_id` (CASCADE), `query_text`, `filters` JSONB, optional `embedding_model` (active embedding config key, `NULL` for keyword-only searches), `created_at`; indexed by `(user_id, created_at)`. Phase 5 persists every search with normalized filters and the embedding config used. |
+| `search_results` | `search_query_id` and `project_id` (CASCADE), `rank_position` (> 0), `final_score` (`0..1`), `score_contributions` JSONB, optional `explanation`, `created_at`. Unique `(search_query_id, project_id)` and `(search_query_id, rank_position)`. Phase 5 stores the full component breakdown, active weights, keyword evidence, and source facts here; replayed reads rehydrate current project details and present stored score/explanation snapshots. |
 | `saved_projects` | Composite primary key `(user_id, project_id)` bookmark with `created_at`; indexed by `project_id`. |
 | `project_views` | `user_id`, `project_id`, `viewed_at`; indexed by `(user_id, viewed_at)` and `(project_id, viewed_at)`. |
 | `project_comparisons` | `user_id`, optional `title`, `parameters` JSONB, timestamps; indexed by `(user_id, created_at)`. |
@@ -143,9 +147,9 @@ Canonical source file: [`diagrams/er.mmd`](diagrams/er.mmd).
 
 | Table | Purpose and implementation notes |
 | --- | --- |
-| `jobs` | Durable job record: nullable `user_id` (`ON DELETE SET NULL`), `job_type`, unique nullable `idempotency_key`, `payload` JSONB, `status` (`queued`/`running`/`succeeded`/`failed`), `priority` (-100..100), `attempts` (>= 0), `max_attempts` (>= 1), `run_at`, lease fields (`locked_at`, `locked_by`, `lease_expires_at`), `result` JSONB, error fields, `finished_at`. Indexed by `(status, priority, run_at)`, `lease_expires_at`, `job_type`, and `user_id`. The claiming loop is a later phase. |
-| `connector_cache` | Unique `(connector, resource, params_hash)` with `params` and `payload` JSONB, `fetched_at`, `expires_at` (indexed). |
-| `rate_limit_counters` | Fixed-window counters keyed by unique `(bucket_key, window_start, window_seconds)` with `count` (>= 0), `expires_at` (indexed), timestamps. Bucket keys contain SHA-256 identifiers, not raw emails or IP addresses. |
+| `jobs` | Durable job record: nullable `user_id` (`ON DELETE SET NULL`), `job_type`, unique nullable `idempotency_key`, `payload` JSONB, `status` (`queued`/`running`/`succeeded`/`failed`), `priority` (-100..100), `attempts` (>= 0), `max_attempts` (>= 1), `run_at`, lease fields (`locked_at`, `locked_by`, `lease_expires_at`), `result` JSONB, error fields, `finished_at`. Indexed by `(status, priority, run_at)`, `lease_expires_at`, `job_type`, and `user_id`. Phase 4 workers claim with `FOR UPDATE SKIP LOCKED`, lease/recover expired running jobs, retry retryable failures with backoff while attempts remain, and check `locked_by` ownership on completion/failure. |
+| `connector_cache` | Unique `(connector, resource, params_hash)` with `params` and `payload` JSONB, `fetched_at`, `expires_at` (indexed). Phase 4 caches raw validated source payloads keyed by canonical parameter hashes, ignores expired rows, evicts malformed cached payloads before refetching, and upserts refreshed entries. |
+| `rate_limit_counters` | Fixed-window counters keyed by unique `(bucket_key, window_start, window_seconds)` with `count` (>= 0), `expires_at` (indexed), timestamps. Bucket keys contain SHA-256 identifiers, not raw emails, IP addresses, or tokens. Phase 4 adds `connector:github`, `connector:arxiv`, and `connector:huggingface` buckets for outbound source calls; Phase 5 adds `search:user:<digest>` buckets for per-user search limits. |
 
 ## 4. Constraints and Indexes as Implemented
 
@@ -160,8 +164,9 @@ Canonical source file: [`diagrams/er.mmd`](diagrams/er.mmd).
   check, and an HNSW cosine index (`ix_project_embeddings_embedding_hnsw`).
 - `projects.search_vector` is a stored generated `tsvector` over `title`,
   `summary`, and `description` with the `english` text-search configuration,
-  indexed by GIN (`ix_projects_search_vector`). It is ready for hybrid retrieval
-  in Phase 5.
+  indexed by GIN (`ix_projects_search_vector`). Phase 5 queries it with
+  `websearch_to_tsquery('english', ...)` and ranks with `ts_rank_cd` over a
+  `@@` filter.
 - B-tree indexes cover foreign keys, `jobs(status, priority, run_at)`,
   `connector_cache.expires_at`, `rate_limit_counters.expires_at`,
   `auth_sessions`, `auth_tokens`, and user/time lookups on personalization
@@ -224,8 +229,66 @@ Canonical source file: [`diagrams/er.mmd`](diagrams/er.mmd).
 - Expired sessions, consumed/expired auth tokens, rate-limit counter windows,
   connector cache entries, and finished jobs are retained until a cleanup
   policy is introduced in a later phase. Expiry is always checked when records
-  are used.
+  are used: cache reads ignore expired rows, and new writes upsert the key.
 - Source payloads in `project_sources` may be pruned or refreshed by connector
   policy while preserving attribution, `retrieved_at`, and the source URL.
-- Phase 2 performs no schema DDL at application startup; migrations and seeding
-  are explicit deployment/CLI steps.
+  Phase 4 refreshes source-fact fields, `source_url`, `attribution`,
+  `raw_payload`, source timestamps, and `retrieved_at` from the latest payload,
+  while leaving heuristic enrichment fields untouched.
+- Phase 2+ performs no schema DDL at application startup; migrations and
+  seeding are explicit deployment/CLI steps.
+
+## 8. Phase 4 Source Data Usage
+
+- **Deduplication key:** ingestion upserts by `project_sources(source,
+  external_id)` while holding `pg_advisory_xact_lock(hashtext(...))` for that
+  source identity. GitHub repositories use the numeric repository ID as a
+  string; arXiv uses the version-stripped base ID so `1706.03762v7` and
+  `1706.03762` share one project; Hugging Face uses
+  `<resource>:<repo_id>` (for example `model:owner/name`) so models, datasets,
+  and spaces remain distinct.
+- **Provenance:** `project_sources.raw_payload` stores the source API payload,
+  `attribution` stores normalized source metadata, `source_url` is validated to
+  an HTTP(S) URL (and source-specific host allowlist where applicable), and
+  `retrieved_at` records when the payload was fetched (including cache hits,
+  which preserve the cached fetch time). API tokens are never stored in raw
+  payloads, attribution, cache params, or cache payloads.
+- **Cache and rate-limit ordering:** cache lookup happens before connector
+  rate-limit consumption, so a cache hit does not spend a source request. A
+  miss increments the source's `rate_limit_counters` bucket before the outbound
+  request; invalid source responses are not cached or ingested.
+- **Jobs:** `jobs.result` stores the JSON connector outcome on success; failure
+  fields store bounded error code/message, `finished_at` is set on terminal
+  outcomes, and lease fields are cleared when a job succeeds, fails, or is
+  re-queued for retry. `attempts` records the current claim count.
+
+## 9. Phase 5 Retrieval and Search Data Usage
+
+- **Embedding configuration key:** `project_embeddings.model` stores the active
+  provider config string: `BAAI/bge-small-en-v1.5@{revision}#doc-v1+query-v1`
+  (or the configured model ID) for the SentenceTransformers provider, and
+  `projectscout/hashing-embedding-v1` for the deterministic offline provider.
+  Changing provider, model, revision, or document/query composition version
+  produces a different key; retrieval only compares vectors for the active
+  config key, so mixed configurations never share a vector space.
+- **Deterministic document and content hash:** project documents are built from
+  title, summary, description, primary language, and sorted technology, domain,
+  and category labels, truncated by `EMBEDDING_MAX_DOCUMENT_CHARS`. The
+  SHA-256 `content_hash` lets `embed_project`/`embedding_backfill` skip
+  unchanged projects unless `force` is set; old rows for other config keys are
+  left untouched.
+- **Search persistence and replay:** each successful `POST /search` inserts one
+  `search_queries` row (owner, trimmed query text, normalized filters JSON,
+  embedding config key or `NULL`) and ranked `search_results` rows storing
+  `rank_position`, `final_score`, the full `score_contributions` breakdown, and
+  the deterministic `explanation`. Read responses rehydrate project/source/
+  tag/enrichment payloads from the current tables while preserving stored
+  scores, positions, and explanations. Deleting a user cascades through
+  `search_queries` to `search_results`.
+- **Hard-filter queries:** retrieval joins `projects` against
+  `project_domains`/`project_technologies`/`project_categories`/`branch_domains`
+  for selected filters before applying both candidate limits; this avoids
+  post-filtering a truncated candidate list.
+- **Rate-limit buckets:** search limits use SHA-256-hashed user IDs in
+  `search:user:<digest>` bucket keys with the configured window; no raw user ID
+  is stored in the bucket key.

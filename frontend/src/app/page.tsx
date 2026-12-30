@@ -29,7 +29,8 @@ export const metadata: Metadata = {
 const LIVE_NOW = [
   "Account security with cookie sessions",
   "Academic profile builder",
-  "Live taxonomy explorer",
+  "Verified source connectors",
+  "Ranked project search",
 ];
 
 const PRINCIPLES = [
@@ -68,36 +69,40 @@ const JOURNEY = [
     status: "Live now",
     live: true,
     title: "Map your academic profile",
-    body: "Branch, specialization, skills, interest domains, goals, and real constraints like time, difficulty, and hardware. This becomes the reference point for every future match.",
+    body: "Branch, specialization, skills, interest domains, goals, and real constraints like time, difficulty, and hardware. This becomes the reference point for every ranked match.",
     phase: "Phase 3",
     icon: Radar,
+    cta: { href: "/register", label: "Create your profile" },
   },
   {
     step: "02",
-    status: "Next",
-    live: false,
+    status: "Live now",
+    live: true,
     title: "Turn on verified sources",
-    body: "Connectors for GitHub, arXiv, and Hugging Face bring in real projects, papers, and datasets with caching, provenance, and deduplication.",
+    body: "Connectors for GitHub, arXiv, and Hugging Face ingest real projects, papers, and datasets with caching, provenance, and deduplication.",
     phase: "Phase 4",
     icon: Database,
+    cta: { href: "/workspace", label: "Open workspace" },
   },
   {
     step: "03",
-    status: "Planned",
-    live: false,
-    title: "Search, rank, and compare",
-    body: "Hybrid semantic and keyword retrieval finds candidates. Transparent weighted scoring explains each fit, and side-by-side comparison makes trade-offs visible.",
-    phase: "Phases 5–6",
+    status: "Live now",
+    live: true,
+    title: "Search and explain matches",
+    body: "Hybrid semantic and keyword retrieval finds candidates, transparent weighted scoring explains each fit, and comparison matrices weigh shortlisted options side by side.",
+    phase: "Phases 5-6",
     icon: Telescope,
+    cta: { href: "/workspace/search", label: "Search projects" },
   },
   {
     step: "04",
-    status: "Planned",
-    live: false,
+    status: "Live now",
+    live: true,
     title: "Plan the build",
     body: "See the gap between where you are and what a project needs, then generate an evidence-grounded learning roadmap you can actually follow.",
-    phase: "Phase 7",
+    phase: "Phases 7-8",
     icon: Route,
+    cta: { href: "/workspace/roadmaps", label: "Open roadmaps" },
   },
 ] as const;
 
@@ -173,7 +178,7 @@ export default function HomePage() {
                   </span>
                   Workspace live
                 </span>
-                <span>Phase 3 of 11</span>
+                <span>Phase 11 of 11</span>
               </div>
 
               <h1 className="balance mt-7 text-[2.65rem] leading-[1.02] font-semibold tracking-[-0.045em] text-white sm:text-6xl xl:text-[4.4rem]">
@@ -183,9 +188,8 @@ export default function HomePage() {
 
               <p className="pretty mt-6 max-w-xl text-base leading-7 text-slate-300 sm:text-[17px] sm:leading-8">
                 ProjectScout turns scattered academic ideas into a clear next
-                step—starting with a precise profile, and building toward
-                verified sources, explainable matches, and evidence-grounded
-                roadmaps.
+                step—starting with a precise profile, then verified sources and
+                explainable ranked search, toward evidence-grounded roadmaps.
               </p>
 
               <div className="mt-8">
@@ -346,18 +350,18 @@ export default function HomePage() {
                   <div className="mt-8 rounded-2xl border border-white/[0.08] bg-ink-950/50 p-4">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-slate-200">Delivery roadmap</span>
-                      <span className="font-mono text-[11px] text-signal-300">3 / 11 shipped</span>
+                      <span className="font-mono text-[11px] text-signal-300">5 / 11 shipped</span>
                     </div>
                     <div
                       className="mt-3 grid grid-cols-11 gap-1.5"
                       role="img"
-                      aria-label="3 of 11 phases shipped"
+                      aria-label="5 of 11 phases shipped"
                     >
                       {Array.from({ length: 11 }, (_, index) => (
                         <span
                           key={index}
                           className={
-                            index < 3
+                            index < 5
                               ? "h-1.5 rounded-full bg-gradient-to-r from-signal-300 to-mint-300 shadow-[0_0_12px_rgba(56,212,238,0.45)]"
                               : "h-1.5 rounded-full bg-white/10"
                           }
@@ -367,8 +371,10 @@ export default function HomePage() {
                     <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
                       <span>01 Foundation</span>
                       <span>02 Backend</span>
-                      <span className="text-signal-300">03 Workspace</span>
-                      <span>04–11 Ahead</span>
+                      <span>03 Workspace</span>
+                      <span>04 Ingestion</span>
+                      <span className="text-signal-300">05 Ranked search</span>
+                      <span>06–11 Ahead</span>
                     </div>
                   </div>
 
@@ -434,12 +440,12 @@ export default function HomePage() {
                             <p className="mt-2 text-sm leading-6 text-slate-400">
                               {item.body}
                             </p>
-                            {item.live ? (
+                            {item.live && item.cta ? (
                               <Link
-                                href="/register"
+                                href={item.cta.href}
                                 className="mt-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-signal-200 transition hover:text-white"
                               >
-                                Start your profile
+                                {item.cta.label}
                                 <ArrowRight aria-hidden="true" className="size-3.5" />
                               </Link>
                             ) : (

@@ -1,7 +1,14 @@
 # AI/ML Methodology
 
-**Status:** Design baseline for Phases 4–7. Phase 1 implements none of the
-embedding, retrieval, ranking, or AI provider logic yet.
+**Status:** Phase 5 implements the local embedding pipeline, hybrid pgvector +
+PostgreSQL full-text retrieval with RRF, the deterministic ten-component
+weighted ranker, and template explanations described in sections 3–5. Sections
+6–9 (heuristic enrichment generation, AI provider interface, structured output,
+and grounded AI workflows) remain design targets for Phases 6–7; the schema
+already reserves separate enrichment and generation fields. The local
+verification environment did not install the optional SentenceTransformers/
+torch runtime, so real `BAAI/bge-small-en-v1.5` inference is not yet exercised
+(see [progress.md](progress.md)).
 
 ## 1. Principles
 
@@ -29,26 +36,46 @@ embedding, retrieval, ranking, or AI provider logic yet.
 
 ## 3. Embeddings
 
-- **Model:** `BAAI/bge-small-en-v1.5` via local `SentenceTransformers` (optional
-  Python dependency in the phase that adds embeddings).
-- **Dimensions:** 384, stored as `vector(384)` in `project_embeddings`.
-- **Normalization:** embeddings are L2-normalized so cosine similarity is
-  well-defined and pgvector's `vector_cosine_ops` is used.
-- **Project document:** a deterministic text composition from stored project
-  facts and labelled derived fields (for example title, summary, tasks,
-  technologies, domains). Source text is truncated deterministically by token or
-  character budget.
-- **Query embedding:** the same model and preprocessing configuration must embed
-  queries and projects. Any query instruction recommended by the model card is
-  versioned with the embedding configuration.
-- **Versioning:** store model identifier and revision/config alongside vectors.
-  Changing model or document composition requires re-embedding; mixed vector
-  spaces are never compared.
-- **Storage:** one active embedding per project and model configuration; older
-  vectors can be archived or replaced via a migration/backfill job.
+- **Model:** `BAAI/bge-small-en-v1.5` via local `sentence-transformers`
+  (`EMBEDDING_PROVIDER=sentence_transformers`, the default). The provider
+  imports the ML runtime lazily; `sentence-transformers`, `torch`, and `numpy`
+  are optional and are **not** installed in the slim backend image by default.
+  Missing runtime or model load/encode failures raise `EmbeddingError`
+  (`EMBEDDING_DEPENDENCY_MISSING`, `EMBEDDING_MODEL_LOAD_FAILED`,
+  `EMBEDDING_ENCODE_FAILED`, `EMBEDDING_INVALID_VECTOR`).
+- **Offline deterministic provider:** `EMBEDDING_PROVIDER=hashing` maps tokens
+  to signed 384-dimensional hashed buckets and L2-normalizes them. It is used by
+  tests/local demos and is rejected in production. It produces no semantic
+  quality claims.
+- **Dimensions and normalization:** 384 finite values, stored as
+  `vector(384)` in `project_embeddings`; every vector is L2-normalized before
+  storage/query use so pgvector's `vector_cosine_ops` (`<=>`) is well-defined.
+- **Project document:** `compose_project_document` deterministically joins
+  labelled `Title`, `Summary`, `Description`, `Primary language`,
+  `Technologies`, `Domains`, and `Project types` sections (labels/values sorted
+  case-insensitively) and truncates to `EMBEDDING_MAX_DOCUMENT_CHARS`
+  (default 6000, allowed 500–20000). Its SHA-256 hash is stored as
+  `content_hash`.
+- **Query embedding:** the same provider encodes queries; the BGE provider
+  prepends its recommended retrieval instruction
+  `Represent this sentence for searching relevant passages: `. Document
+  composition and query formatting are versioned (`doc-v1+query-v1`).
+- **Versioning:** the active configuration key stored in
+  `project_embeddings.model` is `{model}@{revision}#doc-v1+query-v1` for BGE
+  (for example `BAAI/bge-small-en-v1.5@main#doc-v1+query-v1`) and
+  `projectscout/hashing-embedding-v1` for the hashing provider. Retrieval only
+  compares vectors for the active key, so mixed vector spaces are never
+  compared; changing model/revision/composition requires re-embedding.
+- **Backfill and storage:** one row per `(project_id, model)`; `embed` CLI and
+  `embed_project`/`embedding_backfill` worker jobs skip rows whose
+  `content_hash` matches the current document unless forced. Older keys remain
+  until cleaned up separately.
 
-Vector search is local and has no per-query API cost. Keyword search remains
-available if an embedding worker is backlogged, though vector results require
+Vector search is local and has no per-query API cost. If query embedding fails,
+search degrades honestly to keyword-only retrieval with
+`retrieval.mode="keyword_only"`, `degraded_reason="EMBEDDING_UNAVAILABLE"`,
+`embedding_model=null`, and a `missing_evidence` semantic component; no
+fabricated semantic score is produced. Vector recall for projects still requires
 backfilled embeddings.
 
 ## 4. Hybrid Retrieval with RRF
@@ -64,82 +91,109 @@ flowchart TD
     R --> N["Candidate set for weighted ranking"]
 ```
 
-1. **Semantic candidates:** embed the query and retrieve top-K projects by
-   cosine distance (`<=>`).
+1. **Semantic candidates:** embed the query with the active provider config and
+   retrieve the top `SEARCH_VECTOR_CANDIDATES` (default 30) projects by cosine
+   distance (`<=>`) among rows matching the active config key.
 2. **Keyword candidates:** run PostgreSQL full-text search with
-   `websearch_to_tsquery`/equivalent and rank with `ts_rank_cd` or configured
-   variant.
-3. **Fusion:** merge ranked lists with Reciprocal Rank Fusion:
+   `websearch_to_tsquery('english', query)` over the generated
+   `search_vector` (`title`, `summary`, `description`), rank by `ts_rank_cd`
+   descending with `id` as a deterministic tie-breaker, and take the top
+   `SEARCH_KEYWORD_CANDIDATES` (default 30).
+3. **Filters:** hard constraints explicitly requested by the user (`branch_id`,
+   `category_id`, `domain_ids`, `technology_ids`, `difficulty`, `duration`,
+   `hardware`) are applied in SQL to **both** candidate queries before limits,
+   so a filter does not merely trim a truncated pool. Soft profile preferences
+   are scored, never silently treated as hard filters.
+4. **Fusion:** merge ranked lists with Reciprocal Rank Fusion:
 
    ```text
    rrf_score(project) = Σ over lists L of 1 / (k + rank_L(project))
    ```
 
-   `k` is configurable (default value set and tested in Phase 5). RRF combines
-   candidate orderings; it is **not** the final user-facing score.
-4. **Filters:** hard constraints explicitly requested by the user (for example
-   a required project type) may exclude candidates before or after retrieval.
-   Soft preferences are scored, never silently treated as hard filters.
-5. **Candidate pool:** bounded top-N per retriever and after fusion to keep
-   ranking and database work predictable.
-6. **Persistence:** `search_queries` stores query text, normalized constraints,
-   and embedding configuration; `search_results` stores final order and score
-   contributions.
+   `SEARCH_RRF_K` defaults to 60 (allowed 1–1000). RRF combines candidate
+   orderings and is **not** the final user-facing score. Ties break by best
+   retriever rank and then project UUID hex. The fused pool is bounded by
+   `SEARCH_CANDIDATE_POOL_LIMIT` (default 50).
+5. **Semantic score on the pool:** after fusion, every pooled candidate
+   (including keyword-only candidates) is scored against the query embedding
+   when available, so the semantic component always reflects stored evidence.
+   Cosine similarity is clamped to `[0, 1]` for scoring.
+6. **Persistence:** `search_queries` stores query text, normalized filters, and
+   the embedding config key (or `NULL` for keyword-only); `search_results`
+   stores final rank, score, full score-contribution breakdown, and
+   deterministic explanation. Final request ordering sorts by `final_score`
+   descending, then RRF score, then project UUID hex for deterministic ties.
 
 ## 5. Weighted Ranker
 
-Candidates from RRF are scored by a transparent weighted sum. Component scores
-are normalized to `[0, 1]`, where 1 is the best fit.
+Candidates from RRF are scored by the implemented transparent weighted sum in
+`app/services/ranking.py`. Component scores are normalized to `[0, 1]`, where 1
+is the best fit. After excluding components marked `no_preference` or
+`missing_evidence`, active weights are renormalized over `scored` components:
 
 ```text
-final_score = Σ (weight_i × component_score_i)
+active_weight_i = weight_i / Σ(scored weights)
+final_score = clamp01(Σ active_weight_i × component_score_i)
 ```
 
-| Component | Weight | Signal |
+| Component | Default weight | Implemented signal |
 | --- | ---: | --- |
-| Semantic similarity | 0.28 | Normalized cosine similarity from query embedding. |
-| Keyword match | 0.08 | Normalized full-text relevance / query-term coverage. |
-| Academic branch fit | 0.14 | Profile branch (and specialization) affinity to project domains via taxonomy mappings. |
-| Domain fit | 0.10 | Overlap between student domain interests and project domain tags. |
-| Technology fit | 0.14 | Overlap between student skills and project technologies/requirements. |
-| Difficulty fit | 0.07 | Agreement between preferred difficulty and heuristic difficulty estimate. |
-| Duration fit | 0.05 | Agreement between available time and heuristic duration range. |
-| Hardware fit | 0.04 | Compatibility between available hardware and heuristic hardware needs. |
-| Project type fit | 0.03 | Match between preferred category/project type and project category. |
-| Source quality and freshness | 0.07 | Provenance completeness, source reliability tier, and recency using source timestamps and `retrieved_at`. |
+| Semantic similarity | 0.28 | Cosine similarity (clamped to `[0, 1]`) from the query embedding; `missing_evidence` when query embedding or project vector is unavailable. |
+| Keyword match | 0.08 | Fraction of unique query terms (stopwords removed) present in the project title/summary/description; `missing_evidence` when the query yields no terms. |
+| Academic branch fit | 0.14 | Fraction of the project's derived domain tags covered by the profile branch/specialization domain mappings. |
+| Domain fit | 0.10 | Fraction of the student's saved interest domains matched by the project's domain tags. |
+| Technology fit | 0.14 | Fraction of the project's technology tags matched by the student's saved skills. |
+| Difficulty fit | 0.07 | `1 - |rank(preferred) - rank(estimate)| / 2` over beginner/intermediate/advanced. |
+| Duration fit | 0.05 | `1 - |rank(available) - rank(estimate)| / 2` over the three duration buckets. |
+| Hardware fit | 0.04 | `1` when required hardware ≤ available hardware, else `1 - gap / 3` over the four hardware ranks. |
+| Project type fit | 0.03 | `1` when the preferred category is on the project, else `0`. |
+| Source quality and freshness | 0.07 | Completeness (mean per-source score: URL 0.4 + attribution 0.3 + `retrieved_at` 0.3), reliability (max tier: arXiv 1.0, GitHub 0.9, Hugging Face 0.85, unknown 0.5), and recency (`max(0, 1 - age_days / horizon)` with `RANKING_FRESHNESS_HORIZON_DAYS=730`), combined as 0.35/0.25/0.40 (recency weight renormalized when no timestamps exist). `missing_evidence` when the project has no source records. |
 | **Total** | **1.00** | |
+
+Weights live in configuration (`RANKING_WEIGHTS` accepts a partial JSON object
+merged onto defaults; unknown keys are rejected and the merged weights must sum
+to 1.0). Tuning happens against the evaluation set in
+[evaluation.md](evaluation.md).
 
 ### Handling missing evidence
 
-- If the student did not state a preference, that component is neutral and the
-  weights of informative preference components are renormalized; absence of a
-  preference is never treated as a poor fit.
-- If project evidence for a component is missing, the system does not invent it.
-  The component is marked unavailable and excluded from renormalization, and the
-  result notes the gap.
-- Every result carries its component scores, active weights, and contributions
-  so the UI can show “why this matched” and “what is uncertain.”
-- Weights live in configuration, not hard-coded in prompts. Tuning happens
-  against the evaluation set in [evaluation.md](evaluation.md).
+- If the student did not state a preference, the component is marked
+  `no_preference` with `score=null`, `active_weight=0`, and `contribution=0`.
+  Absence of a preference is never treated as a poor fit.
+- If project evidence for a component is missing, the component is marked
+  `missing_evidence` with `score=null` and excluded from renormalization. The
+  result records the gap rather than inventing data.
+- Keyword-only degraded searches also mark `semantic` as `missing_evidence`.
+- Every result carries its component statuses, scores, configured weights,
+  active weights, and contributions, plus `active_weight_total`,
+  `missing_evidence`/`no_preference` key lists, keyword query/matched terms, and
+  source-quality facts so the UI can show “why this matched” and “what is
+  uncertain.”
+- Ranking sorts deterministically by `final_score` desc, RRF score desc, then
+  project UUID hex.
 
 ### Deterministic explanations
 
-Explanations are generated from templates using the largest positive and
-negative contributions, missing-evidence flags, and source-age facts. Example
-shape (illustrative, not generated by a Phase 1 endpoint):
-
-> Matches your interest in computer vision (semantic 0.84) and your Python/PyTorch
-> skills (technology 0.80). Source is recent and fully attributed. Difficulty is
-> estimated as advanced, which is above your stated preference for intermediate
-> projects.
+`app/services/ranking.py` builds explanations from fixed templates using the top
+two positive contributions, up to two scored components below 0.5, keyword
+coverage counts/terms, source recency and provenance completeness, missing
+evidence, and unset preferences. The stored explanation is plain deterministic
+text (for example: “Strongest matches: Semantic similarity (score 0.84,
+contribution 0.235) and Technology fit (score 1.00, contribution 0.140). ...
+Newest stored source information is 12 day(s) old; provenance completeness
+1.00.”). It is derived only from stored/retrieved values.
 
 No LLM is used to produce ranking explanations, so they cannot invent skills,
-sources, or scores.
+sources, or scores. `explanation` is stored as a snapshot on `search_results`
+and displayed verbatim; the structured breakdown is displayed separately.
 
 ## 6. Heuristic Enrichment
 
 - Rule-based extraction is preferred where reliable (for example, language
-  detection, license presence, known framework names).
+  detection, license presence, known framework names). The stored enrichment
+  fields, derived tag `derivation_method`/`confidence`, and confidence values
+  are already displayed separately from source facts in the Phase 5 search UI;
+  automated enrichment generation rules remain unimplemented.
 - LLM-assisted extraction, if used, must return strict structured fields with
   short evidence quotes from stored source text and confidence values.
 - Inferred tags are stored with `derivation_method`, `confidence`, and
@@ -233,9 +287,16 @@ untrusted input. Prompts:
 
 ## 11. Known Limitations
 
-- Ranking weights and enrichment rules are heuristics and require evaluation.
+- Ranking weights and enrichment rules are heuristics and require evaluation;
+  Phase 5 tests verify determinism and contracts, not retrieval quality metrics.
 - Embedding models have domain and language limitations; results may miss
-  narrowly worded topics.
+  narrowly worded topics. Real `BAAI/bge-small-en-v1.5` inference was not
+  exercised in the local verification environment because the optional ML
+  runtime was not installed; the deterministic `hashing` provider is for offline
+  tests only.
+- PostgreSQL FTS uses the `english` configuration, so non-English source text
+  has limited keyword recall; semantic retrieval is the path for broader
+  matching once embeddings are backfilled.
 - LLMs may still produce weak or unsupported prose; schema and evidence checks
   reduce but do not eliminate this risk.
 - Source data can be stale, incomplete, or removed; `retrieved_at` and source

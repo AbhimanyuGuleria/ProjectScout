@@ -4,10 +4,19 @@
 integration tests for PostgreSQL/pgvector, and a CI skeleton. Phase 2 added
 migration round-trip/model-parity tests and database-backed integration coverage
 for auth, sessions, CSRF/origin checks, rate limiting, profiles, taxonomy
-seeding, and the CLI. Phase 3 adds ESLint, strict TypeScript, production build,
+seeding, and the CLI. Phase 3 added ESLint, strict TypeScript, production build,
 50 Vitest unit tests for the API client/validation/profile logic, and external
-browser QA in desktop and mobile Chrome with axe-core accessibility scans.
-Retrieval, ranking, connector, and AI evaluations are built in Phases 4–9.
+browser QA in desktop and mobile Chrome with axe-core accessibility scans
+(Phase 5 expands the Vitest suite to 64 tests with search helper/API-client
+cases). Phase 4 adds offline connector/worker unit and PostgreSQL integration coverage:
+normalized parsing for GitHub, arXiv, and Hugging Face fixtures, bounded HTTP
+behavior, cache/rate limits, provenance/deduplication, job claiming/leasing/
+retries, and connector CLI JSON output. Phase 5 adds deterministic embedding,
+RRF retrieval, ranking, search API persistence/ownership/rate-limit, embedding
+job/CLI, and frontend search helper/API-client coverage (219 unit + 62
+PostgreSQL integration tests; 64 Vitest tests) using the offline hashing
+embedding provider. Judged retrieval/ranking quality evaluation and AI
+evaluations remain future phases (Phase 9 and Phases 6–9).
 
 ## 1. Evaluation Goals
 
@@ -25,16 +34,16 @@ Retrieval, ranking, connector, and AI evaluations are built in Phases 4–9.
 
 | Layer | Scope | Gate |
 | --- | --- | --- |
-| Backend unit | Config parsing and production guards, middleware/request IDs, error envelopes, readiness states, Argon2id/token/cookie helpers, request schemas, origin/client-IP dependencies, token delivery adapters, seed-data consistency; later: ranking math, RRF, explanation templates, URL rejection, disabled-provider behavior | Runs on every PR without a database. |
-| Backend integration | PostgreSQL + pgvector extension, migration upgrade/downgrade/model-parity, constraint/index behavior, generated full-text search and pgvector queries, auth/session/verification/reset flows, CSRF/origin enforcement, rate limits, profile/skills/domains isolation, taxonomy APIs and idempotent seeding, CLI JSON output; later: connectors/retrieval/report flows | Runs on every PR with `pgvector/pgvector:pg16` service. |
-| Connector fixtures | Parse recorded/synthetic source payloads for GitHub, arXiv, and Hugging Face; rate-limit/backoff handling; normalization; provenance and `retrieved_at`; deduplication | Offline; fixture files are committed. Optional live smoke tests are non-gating. |
-| API/contract | Auth, validation, error codes, pagination, ownership checks, CSRF/cookie behavior (auth/profile covered in Phase 2; later resources added with their endpoints) | Integration/contract tests with isolated database state. |
-| Frontend | ESLint, strict TypeScript, production build, 50 Vitest unit tests for the API client, validation, and profile logic, plus external desktop/mobile Chrome QA with axe-core scans. |
+| Backend unit | Config parsing and production guards, middleware/request IDs, error envelopes, readiness states, Argon2id/token/cookie helpers, request schemas, origin/client-IP dependencies, token delivery adapters, seed-data consistency, connector HTTP/URL safety and parsers, cache hashing/worker helpers, embedding providers/document composition, RRF/ranking math, explanation templates, search schemas | Runs on every PR without a database. |
+| Backend integration | PostgreSQL + pgvector extension, migration upgrade/downgrade/model-parity, constraint/index behavior, generated full-text search and pgvector queries, auth/session/verification/reset flows, CSRF/origin enforcement, rate limits, profile/skills/domains isolation, taxonomy APIs and idempotent seeding, connector cache/provenance/dedup/errors, job worker claiming/leases/retries, connector CLI JSON output, embedding backfill, hybrid RRF search/filter/validation/ownership/persistence, search rate limits, embedding jobs/CLI | Runs on every PR with `pgvector/pgvector:pg16` service. |
+| Connector fixtures | Committed JSON/XML payloads for GitHub repository/search, arXiv feed/empty feed, and Hugging Face model/search; mocked HTTP transports exercise parsing, validation, rate-limit/backoff, provenance/`retrieved_at`, and deduplication without live network calls | Offline; fixture files are committed. Optional live smoke tests are non-gating and not run in CI. |
+| API/contract | Auth, validation, error codes, pagination, ownership checks, CSRF/cookie behavior, search request/response contract, score breakdown shape (auth/profile in Phase 2; connector CLI in Phase 4; search in Phase 5; later HTTP resources added with their endpoints) | Integration/contract tests with isolated database state. |
+| Frontend | ESLint, strict TypeScript, production build, 64 Vitest unit tests for the API client, validation, profile logic, and search helpers, plus external desktop/mobile Chrome QA with axe-core scans (Phase 5 search UI verified by static gates/unit tests/build, browser QA not rerun). | Runs on every PR; browser QA is external and not yet an in-repo gate. |
 | End-to-end | Register/login, verify/reset (with email adapter test double), build profile, search, inspect evidence, save, compare, generate roadmap | Seeded dedicated test DB and stub AI/email adapters; no production data. |
 | Evaluation harness | Retrieval/ranking metrics, AI grounding checks, prompt-injection fixtures | Scheduled and before releases; reports archived in docs. |
 | Infrastructure | Compose config validation, Docker image build, health/readiness probes, migration run | CI and deployment checks (Compose runtime not yet executed locally; see progress). |
 
-## 3. Verification Scope Through Phase 3
+## 3. Verification Scope Through Phase 5
 
 ### Backend gates
 
@@ -47,8 +56,8 @@ Retrieval, ranking, connector, and AI evaluations are built in Phases 4–9.
   re-upgrade against a real database; plus `python -m app.cli check-db` and
   `python -m app.cli seed-taxonomy`.
 - Deterministic and offline: tests use a low-cost Argon2 hasher for speed, a
-  capturing token delivery adapter instead of email, and no external network
-  calls.
+  capturing token delivery adapter instead of email, committed connector
+  fixtures with `httpx.MockTransport`, and no external network calls.
 
 ### Phase 2 coverage summary
 
@@ -107,7 +116,78 @@ checks (ESLint, TypeScript, Vitest unit tests, production build) and
   axe-core scans with **0 violations** across 12 page states. Artifacts live
   outside the repository and are not committed.
 
-## 4. Retrieval and Ranking Evaluation (Phase 5, expanded in Phase 9)
+### Phase 4 connector and worker coverage summary
+
+- **Offline fixtures and parsers:** committed GitHub repository/search JSON,
+  arXiv Atom feed/empty feed XML, and Hugging Face model/search JSON are parsed
+  through the real connector code; malformed, empty, invalid-ID, disallowed-URL,
+  and invalid-timestamp payloads are rejected with stable `CONNECTOR_*` error
+  codes.
+- **Outbound HTTP safety (unit):** host allowlisting, HTTPS requirement,
+  redirect blocking, timeout/network/5xx retry behavior with bounded injected
+  sleeps, `429`/`403` rate-limit classification and `Retry-After` handling,
+  JSON/XML error classification, oversized declared/actual responses, and URL
+  validation.
+- **Cache, rate limits, provenance (integration):** cache hit/miss/expiry/
+  disabled behavior; malformed cached payload eviction/refetch; per-source
+  rate-limit consumption and `CONNECTOR_RATE_LIMITED` retry guidance; source
+  facts and `retrieved_at` updates while preserving heuristic enrichment;
+  malformed source responses not cached or ingested; arXiv version dedup;
+  Hugging Face resource-type separation and token redaction.
+- **Jobs and worker (integration):** idempotent enqueue, priority and future
+  `run_at`, skip-locked contention, lease expiry recovery/exhaustion, retryable
+  `503` retry-then-success, terminal failures, handler payload validation, and
+  ownership checks preventing a stale worker from completing/failing a
+  reclaimed job.
+- **CLI (integration):** JSON success and error envelopes for `enqueue`,
+  `fetch` (GitHub/arXiv/Hugging Face), and `search` (GitHub/arXiv/Hugging
+  Face), cache reuse, validation failures, and no outbound request for rejected
+  input.
+- **Live sources:** not contacted. These gates prove deterministic offline
+  behavior against fixtures, not current live API schemas.
+
+### Phase 5 retrieval and ranking coverage summary
+
+- **Embeddings (unit/integration):** deterministic document composition and
+  truncation, SHA-256 content hashes, 384-dimensional finite L2-normalized
+  vectors, invalid-vector/dependency-missing model errors, hashing provider
+  determinism, config-key versioning, production rejection of hashing,
+  skip-unchanged/content-hash and force re-embed behavior, backfill limits and
+  summaries, `embed_project`/`embedding_backfill` worker jobs, and `embed` CLI
+  JSON output.
+- **Retrieval (unit/integration):** RRF score/rank/tie ordering with `k`,
+  SQL hard filters (branch/category/domain/technology/difficulty/duration/
+  hardware) applied to both retrievers, hybrid candidate merging, active-model
+  isolation, and honest keyword-only degradation when query embedding fails
+  (`degraded_reason="EMBEDDING_UNAVAILABLE"`, semantic component
+  `missing_evidence`).
+- **Ranking (unit/integration):** every component's scored/no-preference/
+  missing-evidence paths; partial weight override merging and sum validation;
+  active-weight renormalization; final score equals sum of contributions;
+  clamped bounds; source-quality/tier/recency math; deterministic explanations;
+  keyword query/matched term evidence; deterministic tie ordering.
+- **Search API (integration):** authenticated/CSRF/origin enforcement, query
+  trim/length and limit bounds, filter duplicate/invalid-ID 422 details,
+  persisted `search_queries`/`search_results` with replay via owner-scoped
+  `GET /search/{query_id}`, `404` for other users or unknown IDs, and per-user
+  `429` rate limits with `Retry-After`.
+- **Frontend (unit):** search request/filter draft round-trips, limits,
+  validation, filter-chip labels/fallbacks, component ordering/contribution
+  normalization, retrieval-mode descriptions, attribution filtering, safe
+  `http(s)` link validation, and `api.search.run/get` transport/CSRF/
+  session-expiry behavior.
+- **Not measured yet:** real `BAAI/bge-small-en-v1.5` embedding quality/latency
+  (optional ML runtime not installed on the verification machine), judged
+  relevance datasets, Recall@k/precision/MRR/nDCG, catalog-scale latency, and
+  browser E2E/axe checks for the new search page.
+
+## 4. Retrieval and Ranking Evaluation (Phase 5 contracts implemented; judged metrics in Phase 9)
+
+Phase 5 implements deterministic contract/unit/integration checks: RRF and
+ranking math, component status/renormalization invariants, explanation templates,
+hard-filter correctness, degraded-mode behavior, and search persistence/replay.
+The judged evaluation below is **not yet run** and remains a Phase 9 deliverable;
+no relevance metrics are claimed yet.
 
 ### Dataset construction
 
@@ -162,28 +242,50 @@ methodology notes.
 
 ## 6. Connector Evaluation
 
-- Fixture tests for normal, empty, malformed, rate-limited (`429`), and
-  server-error responses from each source.
-- Verify every normalized item retains source name, external ID, source URL,
-  and `retrieved_at`, and that invalid/non-HTTP(S) URLs are rejected.
-- Deduplication precision/recall on a labeled sample of overlapping records.
-- Respectful API behavior: timeouts, bounded retries, caching, and no scraping or
-  CAPTCHA bypass.
+Implemented and covered through Phase 4:
+
+- Fixture tests for normal, empty, malformed, rate-limited (`429`/`403`), and
+  server-error responses using mocked HTTP transports.
+- Normalized records retain source name, external ID, source URL, attribution,
+  raw payload, and `retrieved_at`; invalid/non-HTTP(S) URLs and disallowed
+  source hosts are rejected.
+- Exact per-source deduplication distinguishes Hugging Face resource types and
+  merges arXiv version suffixes to the canonical base ID; repeated fetches
+  update source facts without touching enrichment fields.
+- Respectful API behavior: allowlisted HTTPS hosts, timeouts, bounded retries/
+  backoff, PostgreSQL caching, per-source fixed-window limits, and no scraping
+  or CAPTCHA bypass.
+
+Not yet measured:
+
+- Deduplication precision/recall on a labeled sample of overlapping real
+  records (no live catalog sample exists yet; only exact-key fixtures are
+  verified).
+- Cross-source or fuzzy duplicate detection (for example the same project on
+  GitHub and Hugging Face); currently out of scope and unimplemented.
+- Live source smoke checks are optional and non-gating; none were run on the
+  Phase 4 verification machine. Run manual CLI `fetch`/`search` checks per
+  source in a network-enabled environment before relying on live API behavior.
 
 ## 7. Frontend and UX Evaluation
 
 - Static gates: lint, strict TypeScript, production build.
-- Component tests for loading, empty, error, degraded, and ready states, plus
-  planned auth/profile flows (Phase 3+).
+- Unit coverage of search helpers (filter drafts/validation, labels/fallbacks,
+  component ordering/contributions, attribution/link safety) and API-client
+  request/CSRF/session-expiry behavior; browser-level checks cover loading,
+  empty, error, degraded, and ready states.
 - Accessibility checks (keyboard navigation, focus, labels, contrast).
-- Browser verification of live readiness and auth/profile journeys through the
-  same-origin proxy once browser flows exist.
+- Browser verification of live readiness and auth/profile/search journeys
+  through the same-origin proxy. Phase 5 added the `/workspace/search` UI
+  (validation, loading, empty, error, degraded, result-card/breakdown states)
+  verified by lint, strict TypeScript, unit tests, and production build;
+  automated browser QA was not rerun for it.
 - UI honesty checks: no dead buttons, no fabricated results, and all derived/AI
   content visibly labelled.
 
 ## 8. Reporting and Release Gates
 
-Before a release that adds search or AI features:
+Before a release that adds AI features or changes search/ranking:
 
 - All unit, integration, and contract tests pass.
 - Connector fixture and provenance tests pass.

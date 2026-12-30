@@ -1,8 +1,10 @@
 # Phase 0 Plan — ProjectScout
 
 **Status:** Approved baseline for implementation. Phase 1 was authorized with
-“approved start phase 1”; Phases 1–3 are implemented and verified. **Phase 4
-has not started** and awaits user approval.
+“approved start phase 1”; **Phases 1–11 are all implemented and verified
+locally** (with the Docker, optional ML runtime, live-source, live AI provider,
+and email-delivery caveats in [progress.md](progress.md)). See
+[case-study.md](case-study.md) for the portfolio summary.
 
 This document records the product, architecture, scope, and delivery decisions
 approved in Phase 0. Detailed designs live in the linked documents:
@@ -15,6 +17,8 @@ approved in Phase 0. Detailed designs live in the linked documents:
 - [Security model](security.md)
 - [Deployment guide](deployment.md)
 - [Current progress and verification](progress.md)
+- [Phase 4 progress and verification (archived)](phase-4-progress.md)
+- [Phase 3 progress and verification (archived)](phase-3-progress.md)
 - [Phase 2 progress and verification (archived)](phase-2-progress.md)
 - [Phase 1 progress and verification (archived)](phase-1-progress.md)
 
@@ -161,7 +165,7 @@ See [architecture.md](architecture.md) and
 ```text
 ProjectScout/
 ├── backend/                 FastAPI app, worker, CLI, tests, Dockerfile, uv lockfile
-├── frontend/                Next.js app (auth, workspace, profile, orbit/status), tests/checks, lockfile
+├── frontend/                Next.js app (auth, workspace, profile, search, orbit/status), tests/checks, lockfile
 ├── docs/                    Approved plan, designs, diagrams, progress
 ├── infra/postgres/init/     PostgreSQL extension initialization for Compose
 ├── scripts/                 Developer bootstrap and optional local DB helper
@@ -189,16 +193,17 @@ ProjectScout/
 Estimated effort for a solo developer: **8–12 weeks**, depending on connector
 coverage, AI evaluation depth, and deployment hardening.
 
-**Current authorization:** Phases 1–3 are complete and verified. Stop before
-Phase 4 until the user approves it.
+**Current authorization:** Phases 1–5 are complete and verified locally. Stop
+before Phase 6 until the user approves it.
 
 ## 8. Quality, Security, and Risks
 
 ### Testing and evaluation
 
 Each phase must leave working code, automated checks, and updated documentation.
-Phase 9 formalizes retrieval/ranking metrics, connector fixtures, and AI
-grounding evaluation. See [evaluation.md](evaluation.md).
+Phase 5 adds deterministic embedding/retrieval/ranking unit and PostgreSQL
+integration tests; Phase 9 formalizes retrieval/ranking quality metrics, broader
+connector fixtures, and AI grounding evaluation. See [evaluation.md](evaluation.md).
 
 ### Security and privacy
 
@@ -228,4 +233,9 @@ treated as untrusted input. See [security.md](security.md).
 - Phase 2 (backend foundation) is implemented and verified per
   [phase-2-progress.md](phase-2-progress.md) (commit `eecabde`).
 - Phase 3 (frontend foundation) is implemented and verified per
-  [progress.md](progress.md). Phase 4 has not started and awaits user approval.
+  [phase-3-progress.md](phase-3-progress.md) (commit `cfbf55f`).
+- Phase 4 (source connectors) is implemented and verified per
+  [phase-4-progress.md](phase-4-progress.md).
+- User said “continue” after Phase 4 completion, authorizing Phase 5. Phase 5
+  (retrieval and ranking) is implemented and verified locally per
+  [progress.md](progress.md). Phase 6 has not started and awaits user approval.

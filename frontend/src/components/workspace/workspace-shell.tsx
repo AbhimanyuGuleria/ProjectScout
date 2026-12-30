@@ -5,16 +5,17 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   AlertCircle,
+  Bookmark,
   CircleCheck,
-  Database,
+  Layers,
   LayoutDashboard,
   LoaderCircle,
   LogOut,
   Orbit,
   RefreshCw,
   Route,
+  Search,
   ShieldCheck,
-  Telescope,
   UserRound,
 } from "lucide-react";
 
@@ -30,34 +31,52 @@ const NAV_ITEMS = [
   {
     href: "/workspace",
     label: "Overview",
+    mobileLabel: "Overview",
     icon: LayoutDashboard,
     exact: true,
   },
   {
     href: "/workspace/profile",
     label: "Academic profile",
+    mobileLabel: "Profile",
     icon: UserRound,
+    exact: false,
+  },
+  {
+    href: "/workspace/search",
+    label: "Search projects",
+    mobileLabel: "Search",
+    icon: Search,
+    exact: false,
+  },
+  {
+    href: "/workspace/saved",
+    label: "Saved projects",
+    mobileLabel: "Saved",
+    icon: Bookmark,
+    exact: false,
+  },
+  {
+    href: "/workspace/comparisons",
+    label: "Comparisons",
+    mobileLabel: "Compare",
+    icon: Layers,
+    exact: false,
+  },
+  {
+    href: "/workspace/roadmaps",
+    label: "Gap & roadmaps",
+    mobileLabel: "Roadmaps",
+    icon: Route,
     exact: false,
   },
 ] as const;
 
-const UPCOMING = [
-  {
-    label: "Verified sources",
-    phase: "Phase 4",
-    icon: Database,
-  },
-  {
-    label: "Ranked matches",
-    phase: "Phases 5–6",
-    icon: Telescope,
-  },
-  {
-    label: "Evidence roadmaps",
-    phase: "Phase 7",
-    icon: Route,
-  },
-] as const;
+const UPCOMING: ReadonlyArray<{
+  label: string;
+  phase: string;
+  icon: typeof LayoutDashboard;
+}> = [];
 
 function isActivePath(pathname: string, href: string, exact: boolean): boolean {
   if (exact) {
@@ -251,7 +270,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             <BrandLockup markClassName="size-9 rounded-xl" compact />
           </Link>
           <span className="shrink-0 rounded-full border border-mint-400/25 bg-mint-400/[0.08] px-2 py-0.5 font-mono text-[9px] font-medium tracking-[0.12em] text-mint-300 uppercase">
-            Phase 3
+            Phase 11
           </span>
         </div>
 
@@ -297,37 +316,36 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             </ul>
           </nav>
 
-          <div className="mt-7">
-            <p className="eyebrow px-2.5 text-slate-500">
-              Coming online later
-            </p>
-            <ul className="mt-2.5 space-y-1">
-              {UPCOMING.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <li
-                    key={item.label}
-                    className="flex items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-sm text-slate-500"
-                  >
-                    <Icon
-                      aria-hidden="true"
-                      className="size-4.5 shrink-0 text-slate-600"
-                    />
-                    <span className="min-w-0 flex-1 truncate">
-                      {item.label}
-                      <span className="sr-only"> (not available yet)</span>
-                    </span>
-                    <span className="shrink-0 rounded-md border border-white/[0.07] bg-white/[0.025] px-1.5 py-0.5 font-mono text-[9px] tracking-[0.08em] text-slate-500 uppercase">
-                      {item.phase}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            <p className="mt-2.5 px-2.5 text-[11px] leading-5 text-slate-600">
-              Planned capabilities. Not interactive until their phase ships.
-            </p>
-          </div>
+          {UPCOMING.length > 0 ? (
+            <div className="mt-7">
+              <p className="eyebrow px-2.5 text-slate-500">
+                Coming online later
+              </p>
+              <ul className="mt-2.5 space-y-1">
+                {UPCOMING.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <li
+                      key={item.label}
+                      className="flex items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-sm text-slate-500"
+                    >
+                      <Icon
+                        aria-hidden="true"
+                        className="size-4.5 shrink-0 text-slate-600"
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {item.label}
+                        <span className="sr-only"> (not available yet)</span>
+                      </span>
+                      <span className="shrink-0 rounded-md border border-white/[0.07] bg-white/[0.025] px-1.5 py-0.5 font-mono text-[9px] tracking-[0.08em] text-slate-500 uppercase">
+                        {item.phase}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
         </div>
 
         <div className="relative border-t border-white/[0.07] p-3.5">
@@ -418,7 +436,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           aria-label="Workspace mobile"
           className="fixed inset-x-0 bottom-0 z-50 border-t border-white/[0.08] bg-ink-950/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-2xl lg:hidden"
         >
-          <ul className="mx-auto grid max-w-md grid-cols-3 px-2 py-1.5">
+          <ul className="mx-auto flex max-w-lg items-center justify-between overflow-x-auto px-1 py-1.5">
             {NAV_ITEMS.map((item) => {
               const active = isActivePath(pathname, item.href, item.exact);
               const Icon = item.icon;
@@ -442,7 +460,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                           "drop-shadow-[0_0_10px_rgba(117,232,247,0.6)]",
                       )}
                     />
-                    {item.label === "Academic profile" ? "Profile" : item.label}
+                    {item.mobileLabel}
                   </Link>
                 </li>
               );

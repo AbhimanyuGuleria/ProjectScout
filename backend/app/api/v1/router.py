@@ -1,9 +1,28 @@
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import auth, health, profile, taxonomy
+from app.api.v1.endpoints import (
+    analysis_reports,
+    auth,
+    comparisons,
+    dashboard,
+    health,
+    profile,
+    projects,
+    roadmaps,
+    saved_projects,
+    search,
+    taxonomy,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["system"])
 api_router.include_router(auth.router)
 api_router.include_router(taxonomy.router)
 api_router.include_router(profile.router)
+api_router.include_router(dashboard.router)
+api_router.include_router(search.router)
+api_router.include_router(projects.router)
+api_router.include_router(saved_projects.router)
+api_router.include_router(comparisons.router)
+api_router.include_router(analysis_reports.router)
+api_router.include_router(roadmaps.router)

@@ -1,49 +1,567 @@
-"""Background worker entrypoint.
+"""Background worker: claims durable jobs with leases, dispatches handlers, records outcomes."""
 
-Phase 1 provides only a database connectivity heartbeat. Phase 2 adds the
-``jobs`` table and ORM model; the job-claiming loop and handlers arrive with
-source connectors and retrieval in later phases.
-"""
+from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import socket
+import time
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
 
 import structlog
+from sqlalchemy import and_, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.config import get_settings
+from app.connectors.base import ConnectorError, ConnectorHttpClient
+from app.core.config import Settings, get_settings
+from app.core.errors import AppError
 from app.core.logging import configure_logging
-from app.db.session import check_database_ready, dispose_engine
+from app.db.session import (
+    check_database_ready,
+    create_session_factory,
+    dispose_engine,
+    get_engine,
+)
+from app.models.enums import JobStatus
+from app.models.operations import Job
+from app.services import connectors as connector_service
+from app.services import embeddings as embedding_service
+from app.services.embeddings import EmbeddingError, get_embedding_provider
 
-HEARTBEAT_SECONDS = 30
+logger = structlog.get_logger("projectscout.worker")
+
+SUPPORTED_JOB_TYPES = frozenset(
+    {
+        "github_fetch",
+        "github_search",
+        "arxiv_fetch",
+        "arxiv_search",
+        "huggingface_fetch",
+        "huggingface_search",
+        "embed_project",
+        "embedding_backfill",
+    }
+)
 
 
-async def run_worker() -> None:
-    settings = get_settings()
-    configure_logging(settings)
-    logger = structlog.get_logger("projectscout.worker")
-    logger.info("worker.started", environment=settings.app_env)
+def resolve_worker_id(settings: Settings) -> str:
+    if settings.worker_id:
+        return settings.worker_id[:100]
+    host = socket.gethostname().split(".")[0]
+    generated = f"{host}-{os.getpid()}-{uuid4().hex[:8]}"
+    return generated[:100]
+
+
+def retry_delay_seconds(
+    attempt: int,
+    *,
+    base_seconds: int,
+    max_backoff_seconds: int,
+    retry_after_seconds: int | None = None,
+) -> int:
+    exponent = max(0, attempt - 1)
+    exponential = base_seconds * (2**exponent)
+    delay = max(exponential, retry_after_seconds or 0)
+    return max(0, min(delay, max_backoff_seconds))
+
+
+def _job_payload_error(message: str) -> ConnectorError:
+    return ConnectorError("JOB_INVALID_PAYLOAD", message, retryable=False)
+
+
+def _validate_payload_keys(
+    payload: object,
+    *,
+    required: set[str],
+    optional: set[str] | None = None,
+) -> dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        raise _job_payload_error("Job payload must be a JSON object.")
+    allowed = required | (optional or set())
+    received = set(payload.keys())
+    unknown = sorted(received - allowed)
+    if unknown:
+        raise _job_payload_error(f"Unexpected job payload field(s): {', '.join(unknown)}.")
+    missing = sorted(required - received)
+    if missing:
+        raise _job_payload_error(f"Missing job payload field(s): {', '.join(missing)}.")
+    return dict(payload)
+
+
+def _payload_uuid(value: object, *, field: str) -> UUID:
+    if not isinstance(value, str):
+        raise _job_payload_error(f"Job payload field '{field}' must be a UUID string.")
+    try:
+        return UUID(value)
+    except ValueError:
+        raise _job_payload_error(f"Job payload field '{field}' must be a valid UUID.") from None
+
+
+def _payload_bool(value: object, *, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise _job_payload_error(f"Job payload field '{field}' must be a boolean.")
+    return value
+
+
+async def dispatch_job(
+    session: AsyncSession,
+    settings: Settings,
+    http: ConnectorHttpClient,
+    job_type: str,
+    payload: object,
+) -> dict[str, Any]:
+    if job_type == "embed_project":
+        fields = _validate_payload_keys(
+            payload,
+            required={"project_id"},
+            optional={"force"},
+        )
+        project_id = _payload_uuid(fields["project_id"], field="project_id")
+        force = _payload_bool(fields.get("force", False), field="force")
+        provider = get_embedding_provider(settings)
+        embedded = await embedding_service.embed_project(
+            session,
+            settings,
+            provider,
+            project_id,
+            force=force,
+        )
+        return embedded.as_dict()
+    if job_type == "embedding_backfill":
+        fields = _validate_payload_keys(
+            payload,
+            required=set(),
+            optional={"project_ids", "limit", "force"},
+        )
+        project_ids: list[UUID] | None = None
+        if "project_ids" in fields:
+            raw_ids = fields["project_ids"]
+            if not isinstance(raw_ids, list):
+                raise _job_payload_error(
+                    "Job payload field 'project_ids' must be a list of UUID strings."
+                )
+            project_ids = [_payload_uuid(item, field="project_ids") for item in raw_ids]
+        raw_limit = fields.get("limit", 100)
+        if (
+            isinstance(raw_limit, bool)
+            or not isinstance(raw_limit, int)
+            or not 1 <= raw_limit <= 500
+        ):
+            raise _job_payload_error(
+                "Job payload field 'limit' must be an integer between 1 and 500."
+            )
+        force = _payload_bool(fields.get("force", False), field="force")
+        provider = get_embedding_provider(settings)
+        summary = await embedding_service.backfill_project_embeddings(
+            session,
+            settings,
+            provider,
+            project_ids=project_ids,
+            limit=raw_limit,
+            force=force,
+        )
+        return summary.as_dict()
+    if job_type == "github_fetch":
+        fields = _validate_payload_keys(payload, required={"owner", "repo"})
+        outcome = await connector_service.fetch_github_repository(
+            session,
+            settings,
+            http,
+            fields["owner"],
+            fields["repo"],
+        )
+    elif job_type == "github_search":
+        fields = _validate_payload_keys(payload, required={"query"}, optional={"limit"})
+        outcome = await connector_service.search_github_repositories(
+            session,
+            settings,
+            http,
+            fields["query"],
+            limit=fields.get("limit", 10),
+        )
+    elif job_type == "arxiv_fetch":
+        fields = _validate_payload_keys(payload, required={"ids"})
+        outcome = await connector_service.fetch_arxiv_papers(
+            session,
+            settings,
+            http,
+            fields["ids"],
+        )
+    elif job_type == "arxiv_search":
+        fields = _validate_payload_keys(payload, required={"query"}, optional={"limit"})
+        outcome = await connector_service.search_arxiv_papers(
+            session,
+            settings,
+            http,
+            fields["query"],
+            limit=fields.get("limit", 10),
+        )
+    elif job_type == "huggingface_fetch":
+        fields = _validate_payload_keys(payload, required={"resource", "repo_id"})
+        outcome = await connector_service.fetch_huggingface_resource(
+            session,
+            settings,
+            http,
+            fields["resource"],
+            fields["repo_id"],
+        )
+    elif job_type == "huggingface_search":
+        fields = _validate_payload_keys(
+            payload,
+            required={"query"},
+            optional={"resource", "limit"},
+        )
+        outcome = await connector_service.search_huggingface_resources(
+            session,
+            settings,
+            http,
+            fields.get("resource", "model"),
+            fields["query"],
+            limit=fields.get("limit", 10),
+        )
+    else:
+        raise ConnectorError(
+            "JOB_TYPE_UNSUPPORTED",
+            f"Unsupported job type: {job_type}.",
+            retryable=False,
+        )
+    return outcome.as_dict()
+
+
+async def claim_next_job(
+    db: AsyncSession,
+    *,
+    worker_id: str,
+    lease_seconds: int,
+    now: datetime | None = None,
+) -> Job | None:
+    """Recover expired leases and claim one eligible job with FOR UPDATE SKIP LOCKED."""
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        raise ValueError("now must be timezone-aware.")
+    if not worker_id.strip():
+        raise ValueError("worker_id must be non-empty.")
+
+    await db.execute(
+        update(Job)
+        .where(
+            Job.status == JobStatus.RUNNING,
+            Job.lease_expires_at.is_not(None),
+            Job.lease_expires_at <= current,
+            Job.attempts >= Job.max_attempts,
+        )
+        .values(
+            status=JobStatus.FAILED,
+            error_code="WORKER_LEASE_EXPIRED",
+            error_message="Job lease expired after maximum attempts.",
+            finished_at=current,
+            lease_expires_at=None,
+        )
+    )
+    eligible = or_(
+        and_(Job.status == JobStatus.QUEUED, Job.run_at <= current),
+        and_(
+            Job.status == JobStatus.RUNNING,
+            Job.lease_expires_at.is_not(None),
+            Job.lease_expires_at <= current,
+            Job.attempts < Job.max_attempts,
+        ),
+    )
+    statement = (
+        select(Job)
+        .where(eligible)
+        .order_by(Job.priority.desc(), Job.run_at.asc(), Job.created_at.asc())
+        .with_for_update(skip_locked=True)
+        .limit(1)
+    )
+    job = (await db.execute(statement)).scalar_one_or_none()
+    if job is None:
+        await db.commit()
+        return None
+
+    job.status = JobStatus.RUNNING
+    job.attempts += 1
+    job.locked_by = worker_id
+    job.locked_at = current
+    job.lease_expires_at = current + timedelta(seconds=lease_seconds)
+    job.result = None
+    job.error_code = None
+    job.error_message = None
+    job.finished_at = None
+    await db.commit()
+    return job
+
+
+async def complete_job(
+    db: AsyncSession,
+    *,
+    job_id: UUID,
+    worker_id: str,
+    result: dict[str, Any],
+    now: datetime | None = None,
+) -> bool:
+    current = now or datetime.now(UTC)
+    outcome = await db.execute(
+        update(Job)
+        .where(
+            Job.id == job_id,
+            Job.status == JobStatus.RUNNING,
+            Job.locked_by == worker_id,
+        )
+        .values(
+            status=JobStatus.SUCCEEDED,
+            result=result,
+            error_code=None,
+            error_message=None,
+            finished_at=current,
+            lease_expires_at=None,
+        )
+        .returning(Job.id)
+    )
+    updated = outcome.scalar_one_or_none() is not None
+    await db.commit()
+    return updated
+
+
+async def fail_job(
+    db: AsyncSession,
+    *,
+    job_id: UUID,
+    worker_id: str,
+    error: ConnectorError,
+    settings: Settings,
+    now: datetime | None = None,
+) -> JobStatus | None:
+    """Record a failed attempt, re-queueing retryable work while attempts remain."""
+    current = now or datetime.now(UTC)
+    job = (
+        await db.execute(
+            select(Job)
+            .where(
+                Job.id == job_id,
+                Job.status == JobStatus.RUNNING,
+                Job.locked_by == worker_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if job is None:
+        await db.rollback()
+        return None
+
+    error_code = error.code[:64]
+    error_message = error.message[:2000]
+    if error.retryable and job.attempts < job.max_attempts:
+        delay = retry_delay_seconds(
+            job.attempts,
+            base_seconds=settings.worker_retry_backoff_seconds,
+            max_backoff_seconds=settings.worker_retry_max_backoff_seconds,
+            retry_after_seconds=error.retry_after_seconds,
+        )
+        job.status = JobStatus.QUEUED
+        job.run_at = current + timedelta(seconds=delay)
+        job.locked_at = None
+        job.locked_by = None
+        job.lease_expires_at = None
+        job.error_code = error_code
+        job.error_message = error_message
+        job.finished_at = None
+        new_status = JobStatus.QUEUED
+    else:
+        job.status = JobStatus.FAILED
+        job.lease_expires_at = None
+        job.error_code = error_code
+        job.error_message = error_message
+        job.finished_at = current
+        new_status = JobStatus.FAILED
+    await db.commit()
+    return new_status
+
+
+def _connector_error_from_exception(exc: Exception) -> ConnectorError:
+    if isinstance(exc, ConnectorError):
+        return exc
+    if isinstance(exc, EmbeddingError):
+        return ConnectorError(exc.code, exc.message, retryable=exc.retryable)
+    if isinstance(exc, AppError):
+        retry_after: int | None = None
+        if isinstance(exc.details, Mapping):
+            raw = exc.details.get("retry_after_seconds")
+            if isinstance(raw, int):
+                retry_after = raw
+        return ConnectorError(
+            exc.code,
+            exc.message,
+            retryable=exc.code == "RATE_LIMITED",
+            retry_after_seconds=retry_after,
+        )
+    logger.exception("worker.handler_error", error_type=type(exc).__name__)
+    return ConnectorError(
+        "JOB_HANDLER_ERROR",
+        f"Unexpected worker error: {type(exc).__name__}.",
+        retryable=False,
+    )
+
+
+async def execute_claimed_job(
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    http: ConnectorHttpClient,
+    job: Job,
+    *,
+    worker_id: str,
+    now: datetime | None = None,
+) -> JobStatus | None:
+    try:
+        async with session_factory() as session:
+            result = await dispatch_job(session, settings, http, job.job_type, job.payload)
+    except Exception as exc:
+        error = _connector_error_from_exception(exc)
+        async with session_factory() as session:
+            new_status = await fail_job(
+                session,
+                job_id=job.id,
+                worker_id=worker_id,
+                error=error,
+                settings=settings,
+                now=now,
+            )
+        if new_status is JobStatus.QUEUED:
+            logger.info(
+                "worker.job_retry_scheduled",
+                job_id=str(job.id),
+                job_type=job.job_type,
+                attempts=job.attempts,
+                max_attempts=job.max_attempts,
+                error_code=error.code,
+            )
+        elif new_status is JobStatus.FAILED:
+            logger.warning(
+                "worker.job_failed",
+                job_id=str(job.id),
+                job_type=job.job_type,
+                attempts=job.attempts,
+                error_code=error.code,
+            )
+        else:
+            logger.warning("worker.job_lease_lost", job_id=str(job.id))
+        return new_status
+
+    async with session_factory() as session:
+        completed = await complete_job(
+            session,
+            job_id=job.id,
+            worker_id=worker_id,
+            result=result,
+            now=now,
+        )
+    if not completed:
+        logger.warning("worker.job_lease_lost", job_id=str(job.id))
+        return None
     logger.info(
-        "worker.job_loop_pending",
-        message="No job handlers are registered yet; heartbeat only.",
+        "worker.job_succeeded",
+        job_id=str(job.id),
+        job_type=job.job_type,
+        attempts=job.attempts,
+    )
+    return JobStatus.SUCCEEDED
+
+
+async def run_worker_once(
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    http: ConnectorHttpClient,
+    *,
+    worker_id: str,
+    now: datetime | None = None,
+) -> bool:
+    async with session_factory() as session:
+        job = await claim_next_job(
+            session,
+            worker_id=worker_id,
+            lease_seconds=settings.worker_lease_seconds,
+            now=now,
+        )
+    if job is None:
+        return False
+    logger.info(
+        "worker.job_claimed",
+        job_id=str(job.id),
+        job_type=job.job_type,
+        attempt=job.attempts,
+    )
+    await execute_claimed_job(
+        session_factory,
+        settings,
+        http,
+        job,
+        worker_id=worker_id,
+        now=now,
+    )
+    return True
+
+
+async def run_worker(
+    *,
+    settings: Settings | None = None,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    active_settings = settings or get_settings()
+    configure_logging(active_settings)
+    worker_id = resolve_worker_id(active_settings)
+    engine = get_engine()
+    session_factory = create_session_factory(engine)
+    http = ConnectorHttpClient.from_settings(active_settings)
+    last_heartbeat = 0.0
+    logger.info(
+        "worker.started",
+        environment=active_settings.app_env,
+        worker_id=worker_id,
     )
     try:
-        while True:
-            readiness = await check_database_ready()
-            if readiness.database and readiness.pgvector:
-                logger.info(
-                    "worker.heartbeat",
-                    database="ok",
-                    pgvector_version=readiness.pgvector_version,
+        while stop_event is None or not stop_event.is_set():
+            worked = False
+            try:
+                worked = await run_worker_once(
+                    session_factory,
+                    active_settings,
+                    http,
+                    worker_id=worker_id,
                 )
-            else:
-                logger.warning(
-                    "worker.heartbeat_degraded",
-                    database="ok" if readiness.database else "unavailable",
-                    pgvector="ok" if readiness.pgvector else "unavailable",
-                    error=readiness.error,
+            except Exception as exc:
+                logger.exception(
+                    "worker.loop_error",
+                    error_type=type(exc).__name__,
                 )
-            await asyncio.sleep(HEARTBEAT_SECONDS)
+
+            monotonic_now = time.monotonic()
+            if monotonic_now - last_heartbeat >= active_settings.worker_heartbeat_seconds:
+                readiness = await check_database_ready(engine)
+                if readiness.database and readiness.pgvector:
+                    logger.info(
+                        "worker.heartbeat",
+                        worker_id=worker_id,
+                        database="ok",
+                        pgvector_version=readiness.pgvector_version,
+                    )
+                else:
+                    logger.warning(
+                        "worker.heartbeat_degraded",
+                        worker_id=worker_id,
+                        database="ok" if readiness.database else "unavailable",
+                        pgvector="ok" if readiness.pgvector else "unavailable",
+                        error=readiness.error,
+                    )
+                last_heartbeat = monotonic_now
+
+            if not worked:
+                await asyncio.sleep(active_settings.worker_poll_interval_seconds)
     finally:
+        await http.aclose()
         await dispose_engine()
 
 

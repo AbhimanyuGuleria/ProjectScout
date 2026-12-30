@@ -84,8 +84,8 @@ export function CompletenessSidebar({
               <CircleCheck aria-hidden="true" className="size-4" />
             </span>
             <p className="text-xs leading-5 text-slate-300">
-              All 11 signals are set. Nothing more is needed before Phase 4
-              source connectors ship.
+              All 11 signals are set. Your profile now powers search ranking,
+              gap analysis, and learning roadmaps.
             </p>
           </div>
         )}

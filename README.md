@@ -8,15 +8,20 @@ designed to help students discover real projects from GitHub, arXiv, and Hugging
 Face, compare options, and plan learning roadmaps without invented sources or
 links.
 
-> **Current status: Phase 3 — Frontend foundation complete.** The Next.js 16
-> app now includes the “deep-space observatory” design system, a live taxonomy
-> orbit and system-status landing page, real account flows (register, login,
-> logout, email verification, password reset), the authenticated workspace
-> shell, and an independently savable academic profile builder backed by the
-> Phase 2 API. Backend foundations from Phases 1–2 are unchanged. Source
-> connectors, project catalog, search, ranking, and AI features are **not**
-> implemented yet. See [docs/progress.md](docs/progress.md) for verification
-> results and environment limitations.
+> **Current status: Phases 1–11 complete.** ProjectScout now includes the
+> full MVP end-to-end: PostgreSQL 16 + pgvector schema (30 tables), Argon2id
+> auth/sessions/CSRF/rate limits, academic profiles and live taxonomy orbit,
+> GitHub/arXiv/Hugging Face connectors with caching and a durable worker,
+> hybrid pgvector + FTS RRF retrieval with a deterministic ten-component ranker,
+> project detail & view tracking, saved projects, deterministic comparison
+> matrices with an optional grounded AI provider seam (`AI_PROVIDER=disabled`
+> by default), deterministic gap analysis reports, 5-phase evidence-grounded
+> roadmaps, live workspace activity dashboard (`GET /api/v1/me/dashboard`),
+> golden-query offline evaluation & adversarial AI tests, deployment checklists
+> + `frontend/Dockerfile`, and the [portfolio case study](docs/case-study.md).
+> See [docs/progress.md](docs/progress.md) for verification results (`303`
+> backend + `66` frontend tests) and environment caveats (Docker, optional ML
+> runtime, live LLM calls, and email delivery).
 
 ## What works now
 
@@ -41,39 +46,90 @@ links.
 - **System endpoints:** `GET /health` and `GET /api/v1/health` (liveness),
   `GET /ready` and `GET /api/v1/ready` (PostgreSQL + pgvector readiness,
   returning 503 when unavailable), plus `/docs` and `/openapi.json`.
-- **Worker skeleton:** `python -m app.worker` verifies database connectivity on
-  a heartbeat. The `jobs` table exists; the job-claiming loop and handlers are
-  not implemented yet.
-- **Next.js 16 frontend (Phase 3):** design system and theme, interactive live
-  taxonomy orbit, real auth screens (login, register, forgot/reset password,
-  verify email), typed same-origin API client with cookie/CSRF handling,
-  workspace shell with desktop sidebar and mobile bottom navigation, profile
-  overview with completeness tracking, and a three-section profile builder
-  (academic basics/goals, skills, interest domains) with independent saves,
-  validation, dirty tracking, and honest loading/empty/error/404 states. QA
-  passed in desktop and mobile Chrome with zero axe-core violations.
+- **Source connectors (Phase 4, backend CLI/worker only):** GitHub
+  repository fetch/search, arXiv ID fetch/search (version-normalized dedup
+  IDs), and Hugging Face model/dataset/space fetch/search. Connectors normalize
+  source records and upsert `projects`/`project_sources` preserving source URL,
+  attribution, raw payload, source timestamps, and payload fetch time
+  (`retrieved_at`). Payloads are cached in `connector_cache` with TTL and
+  per-source fixed-window limits use `rate_limit_counters`. Outbound requests
+  are HTTPS-only to allowlisted hosts with timeouts, bounded retries/backoff,
+  no redirects, and response-size checks; optional server-side
+  `GITHUB_TOKEN`/`HUGGINGFACE_TOKEN` are supported. Tests use committed offline
+  fixtures/mocked HTTP transports; no live source API calls were made.
+- **Durable jobs and worker:** `python -m app.worker` claims queued jobs with
+  `FOR UPDATE SKIP LOCKED`, leases them, recovers expired leases, retries
+  retryable failures with capped backoff honoring `Retry-After`, fails invalid/
+  non-retryable work, and handles `github_fetch`, `github_search`,
+  `arxiv_fetch`, `arxiv_search`, `huggingface_fetch`, `huggingface_search`,
+  `embed_project`, and `embedding_backfill`. `python -m app.cli enqueue`
+  supports unique idempotency keys, priority, and attempt limits. The worker
+  also logs DB/pgvector heartbeats while idle.
+- **Connector and embedding CLI:** `python -m app.cli fetch ...`, `search ...`,
+  `enqueue`, and `embed [--project UUID ...] [--limit N] [--force]` print JSON
+  outcomes/errors and return non-zero on failure. There are no HTTP endpoints
+  or frontend screens for connector search/ingest yet.
+- **Search, retrieval, and ranking (Phase 5):**
+  `POST /api/v1/search` (authenticated, CSRF/origin-checked, per-user rate
+  limited) validates a 2–300 character query, limit 1–50, and optional hard
+  filters (`branch_id`, `domain_ids`, `technology_ids`, `difficulty`,
+  `duration`, `hardware`, `category_id`; unknown/duplicate IDs return 422 with
+  details). Retrieval fuses top pgvector cosine candidates (active embedding
+  config only) with PostgreSQL FTS (`websearch_to_tsquery`/`ts_rank_cd`)
+  candidates using Reciprocal Rank Fusion (`k=60` adjustable), then ranks a
+  bounded pool with the ten-component weighted formula (semantic, keyword,
+  branch, domain, technology, difficulty, duration, hardware, project type,
+  source quality). Results include scores, per-component statuses/scores/
+  weights/contributions, and deterministic template explanations — no LLM.
+  Missing query embeddings degrade honestly to `mode: "keyword_only"` with
+  `degraded_reason: "EMBEDDING_UNAVAILABLE"`, `embedding_model: null`, and a
+  `missing_evidence` semantic component. Searches persist to `search_queries`/
+  `search_results`; `GET /api/v1/search/{query_id}` replays an owner-scoped
+  result (`404` for other users). Embeddings are deterministic local project
+  documents stored as L2-normalized 384-dim vectors keyed by provider config;
+  the default provider is local `BAAI/bge-small-en-v1.5` via optional
+  `sentence-transformers` (not installed in the slim image), and the
+  deterministic `hashing` provider is for offline tests/local demos only
+  (rejected in production).
+- **Next.js 16 frontend (Phases 3 and 5):** design system and theme, interactive
+  live taxonomy orbit, real auth screens (login, register, forgot/reset
+  password, verify email), typed same-origin API client with cookie/CSRF
+  handling, workspace shell with desktop sidebar and mobile bottom navigation,
+  profile overview with completeness tracking, and a three-section profile
+  builder (academic basics/goals, skills, interest domains) with independent
+  saves, validation, dirty tracking, and honest loading/empty/error/404 states.
+  Phase 5 adds `/workspace/search`: query form, hard-filter panel, loading
+  skeleton, validation/empty/error/degraded states, and result cards with score
+  breakdowns, deterministic explanations, stored source provenance links
+  (validated `http(s)` only), derived tags, and heuristic enrichment separated
+  from source facts. Browser QA with axe-core passed for the Phase 3 screens;
+  the new search page was verified by lint, typecheck, unit tests, and build
+  but not re-run through browser QA yet.
 - **Infrastructure:** `docker-compose.yml` with `db` (pgvector/pgvector:pg16),
   one-shot `migrate` (Alembic + taxonomy seed), `api`, and `worker`; non-root
   backend `Dockerfile`; PostgreSQL init script; pinned lockfiles; GitHub
   Actions CI (backend checks, frontend lint/typecheck/tests/build, Compose
   config validation).
-- **Tests and checks:** 64 backend unit tests, 38 PostgreSQL integration tests,
-  50 frontend Vitest unit tests, Ruff, strict mypy, frontend
-  ESLint/TypeScript/build, and Compose config validation in CI.
+- **Tests and checks:** 219 backend unit tests, 62 PostgreSQL integration tests
+  (281 total), 64 frontend Vitest unit tests across 4 files, Ruff, strict mypy
+  (55 source files), frontend ESLint/TypeScript/build, and Compose config
+  validation in CI.
 
-Not yet available: email delivery, source connectors, project catalog, verified
-sources UI, embeddings, hybrid search, ranking, saved projects, comparisons, AI
-providers, gap analysis, roadmaps, and the background job loop. These are later
-phases and appear in the UI only as labelled, non-interactive roadmap items.
+Not yet available: email delivery, public HTTP/UI connector search or catalog
+screens, live source API smoke verification, real BGE inference/Docker runtime
+verification in the local environment, project detail pages, saved projects,
+comparisons, AI providers, gap analysis, roadmaps, job polling, retention
+cleanup, and cross-source/fuzzy deduplication. These are later phases and
+appear in the UI only as labelled, non-interactive roadmap items.
 
 ## Stack
 
 | Layer | Technology |
 | --- | --- |
 | Frontend | Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS 4, lucide-react, Geist, Vitest; custom accessible primitives |
-| Backend | FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2 async, asyncpg, Alembic, argon2-cffi, structlog, Uvicorn |
-| Database | PostgreSQL 16 + pgvector; `vector(384)` column and HNSW index ready for `BAAI/bge-small-en-v1.5` |
-| Worker | Same Python codebase, separate process; `jobs` table with `FOR UPDATE SKIP LOCKED` claiming designed for later phases |
+| Backend | FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2 async, asyncpg, Alembic, argon2-cffi, httpx, structlog, Uvicorn; optional SentenceTransformers/torch/NumPy for local BGE embeddings |
+| Database | PostgreSQL 16 + pgvector; `vector(384)` column and HNSW index active for `BAAI/bge-small-en-v1.5` embeddings; GIN `search_vector` used for FTS; `project_embeddings`, `search_queries`, `search_results`, `connector_cache`, `rate_limit_counters`, and `jobs` active |
+| Worker | Same Python codebase, separate process; claims `jobs` with `FOR UPDATE SKIP LOCKED`, leases/retries, and runs registered connector and embedding job handlers |
 | AI providers (planned) | Ollama by default, OpenAI-compatible, Gemini, disabled/503 state |
 | Local tooling | Docker Compose, uv (Python 3.12), npm; optional `pgserver` local PostgreSQL fallback |
 | Production direction | Vercel frontend + Docker-hosted FastAPI + managed PostgreSQL with pgvector |
@@ -84,15 +140,15 @@ phases and appear in the UI only as labelled, non-interactive roadmap items.
 .
 ├── backend/
 │   ├── alembic/             Async Alembic environment + 0001_initial_schema.py
-│   ├── app/                 FastAPI app, core, models, schemas, services, db seed, worker, CLI
-│   ├── tests/               Unit and PostgreSQL integration tests
+│   ├── app/                 FastAPI app, core, models, schemas, services, connectors, db seed, worker, CLI
+│   ├── tests/               Unit and PostgreSQL integration tests + offline connector fixtures
 │   ├── Dockerfile           Python 3.12 slim, non-root runtime, includes Alembic assets
 │   ├── pyproject.toml       Dependencies, tools, optional dev/localdb extras
 │   └── uv.lock              Locked backend dependencies
 ├── frontend/
-│   ├── src/app/             App Router routes: landing, auth pages, workspace, profile, fallbacks
-│   ├── src/components/      Auth forms, orbit/status, workspace shell & profile builder, UI primitives & providers
-│   ├── src/lib/             Typed API client, profile/completeness logic, validation, labels, unit tests
+│   ├── src/app/             App Router routes: landing, auth pages, workspace overview/profile/search, fallbacks
+│   ├── src/components/      Auth forms, orbit/status, workspace shell, profile builder, search explorer/filters/result cards, UI primitives & providers
+│   ├── src/lib/             Typed API client, profile/completeness logic, search helpers, validation, labels, unit tests
 │   ├── next.config.ts       `/api/v1/*` rewrite using server-only BACKEND_URL
 │   ├── vitest.config.mts    Vitest configuration
 │   └── package-lock.json    Locked frontend dependencies
@@ -138,8 +194,8 @@ What the commands do:
   `/api/v1/*` to `BACKEND_URL` (default `http://localhost:8000`).
 
 Open `http://localhost:3000` for the ProjectScout app (landing page, auth,
-workspace, and profile builder) and `http://localhost:8000/docs` for interactive
-API documentation. Useful checks:
+workspace, profile builder, and `/workspace/search`) and
+`http://localhost:8000/docs` for interactive API documentation. Useful checks:
 
 ```powershell
 curl.exe http://localhost:8000/api/v1/health
@@ -148,8 +204,34 @@ curl.exe http://localhost:3000/api/v1/ready   # through the Next.js proxy
 curl.exe http://localhost:8000/api/v1/taxonomies
 docker compose logs migrate                   # migration + seed summary
 docker compose logs -f api                    # auth.dev_token_issued logs in local dev
-docker compose logs -f worker                 # heartbeat only; no job handlers yet
+docker compose logs -f worker                 # worker lifecycle + DB/pgvector heartbeat
 ```
+
+Optional live connector and embedding CLI checks (connector commands require
+outbound network access and an allowed database; tests never call live sources):
+
+```powershell
+# Run from backend/ with DATABASE_URL set
+Set-Location backend
+.\.venv\Scripts\python.exe -m app.cli fetch github huggingface transformers
+.\.venv\Scripts\python.exe -m app.cli search arxiv "retrieval augmented generation" --limit 5
+.\.venv\Scripts\python.exe -m app.cli enqueue github_fetch --payload '{"owner":"huggingface","repo":"transformers"}'
+.\.venv\Scripts\python.exe -m app.worker
+# Backfill embeddings (JSON summary). With the slim image/default provider this
+# fails honestly with EMBEDDING_UNAVAILABLE; set EMBEDDING_PROVIDER=hashing for
+# deterministic local demos or install the optional sentence-transformers runtime.
+.\.venv\Scripts\python.exe -m app.cli embed --limit 100
+```
+
+Phase 5 ML runtime note: `sentence-transformers`, `torch`, and `numpy` are
+optional and not installed by the slim Compose image or default `uv sync`. In
+that state `POST /api/v1/search` works honestly in keyword-only mode
+(`degraded_reason: "EMBEDDING_UNAVAILABLE"`) and embedding jobs fail with stable
+`EMBEDDING_*` codes. For local offline semantic-vector testing set
+`EMBEDDING_PROVIDER=hashing` (never allowed in production); for real BGE
+embeddings install the ML runtime, allow the model download, and run
+`python -m app.cli embed` or enqueue `embedding_backfill`. See
+[docs/deployment.md](docs/deployment.md) and [docs/progress.md](docs/progress.md).
 
 Local auth notes:
 
@@ -171,13 +253,19 @@ You can also copy env files and install locked dependencies with:
 powershell -ExecutionPolicy Bypass -File .\scripts\dev_bootstrap.ps1
 ```
 
-> **Verification note:** The machine used to implement Phases 1–3 did not have
-> Docker installed, so Compose was YAML/semantics-reviewed and
-> **not executed** there. Migrations, seeding, auth, the frontend, and readiness
-> were verified against a real local PostgreSQL 16 + pgvector instance via the
-> optional `pgserver` fallback below. Run Compose on a Docker-capable host (or
-> let CI validate its config) before relying on it. Details:
-> [docs/progress.md](docs/progress.md).
+> **Verification note:** The machine used to implement Phases 1–5 did not have
+> Docker installed, so Compose was YAML/semantics-reviewed and **not executed**
+> there. Migrations, seeding, auth, connectors, jobs/worker, embedding backfill,
+> hybrid search API, CLI, the frontend, and readiness were verified against a
+> real local PostgreSQL 16 + pgvector instance via the optional `pgserver`
+> fallback below. Connector behavior was verified only against committed
+> fixtures/mocked HTTP transports, not live source APIs. Real
+> `BAAI/bge-small-en-v1.5` inference was not verified because the optional
+> `sentence-transformers`/`torch`/`numpy` runtime was not installed; embedding
+> and search integration tests use the deterministic `hashing` provider, and the
+> missing-runtime path was verified to degrade to keyword-only search honestly.
+> Run Compose on a Docker-capable host (or let CI validate its config) before
+> relying on it. Details: [docs/progress.md](docs/progress.md).
 
 ## Quick start without Docker (optional fallback)
 
@@ -208,6 +296,13 @@ $env:DATABASE_URL = "postgresql+asyncpg://postgres:@127.0.0.1:<port>/postgres"
 # Confirm connectivity/pgvector, then start the API
 .\.venv\Scripts\python.exe -m app.cli check-db
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# Optional in another terminal with the same DATABASE_URL:
+# .\.venv\Scripts\python.exe -m app.worker
+# .\.venv\Scripts\python.exe -m app.cli enqueue github_fetch --payload '{"owner":"huggingface","repo":"transformers"}'
+# Optional Phase 5 offline embedding demo (local only):
+# $env:EMBEDDING_PROVIDER = "hashing"
+# .\.venv\Scripts\python.exe -m app.cli embed --limit 100
 ```
 
 For plain-HTTP local auth flows outside Docker, also set
@@ -223,9 +318,11 @@ npm run dev
 ```
 
 `local_db.py` creates the `vector` extension, stops PostgreSQL cleanly on
-Ctrl+C, and preserves data in the chosen directory. If you already have a
-Phase 1 `backend/.env`, add `COOKIE_SECURE=false` and
-`AUTH_DEV_LOG_TOKENS=true` for local HTTP use. See
+Ctrl+C, and preserves data in the chosen directory. If you already have an
+older `backend/.env`, add `COOKIE_SECURE=false` and `AUTH_DEV_LOG_TOKENS=true`
+for local HTTP use, and merge the Phase 4 connector/worker and Phase 5
+embedding/retrieval/ranking settings from `backend/.env.example` if you plan to
+run connector/embedding CLI or worker jobs or use search. See
 [docs/deployment.md](docs/deployment.md) for details.
 
 ## Development checks
@@ -239,14 +336,18 @@ On macOS/Linux use `.venv/bin/...` instead of `.venv\Scripts\...`.
 | `.\.venv\Scripts\ruff.exe check .` | Lint, import order, bugbears, async/pyupgrade rules. |
 | `.\.venv\Scripts\ruff.exe format --check .` | Formatting matches project style. |
 | `.\.venv\Scripts\mypy.exe app` | Strict static typing of the backend app. |
-| `.\.venv\Scripts\pytest.exe tests/unit -q` | Config, middleware, errors, health, security helpers, schemas, dependencies, token delivery, and seed-data unit tests; no database needed (64 tests). |
-| `$env:TEST_DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\pytest.exe tests/integration -q` | Migration round-trip/parity, constraints, FTS/vector queries, auth/session/verification/reset, CSRF/origin, rate limits, profiles, taxonomy/seed, CLI (38 tests). |
+| `.\.venv\Scripts\pytest.exe tests/unit -q` | Config, middleware, errors, health, security helpers, schemas, dependencies, token delivery, seed data, connector HTTP/parser, cache-key/worker-helper, embedding provider/document composition, RRF/ranking math/explanation, search schema tests; no database or network needed (219 tests). |
+| `$env:TEST_DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\pytest.exe tests/integration -q` | Migration round-trip/parity, constraints, FTS/vector queries, auth/session/verification/reset, CSRF/origin, rate limits, profiles, taxonomy/seed, connector cache/provenance/dedup/rates, jobs/worker, CLI, embedding backfill/jobs, hybrid search/filter/validation/ownership/rate-limit/replay (62 tests; 281 total with unit). |
 | `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\alembic.exe upgrade head` | Applies the schema migration. |
 | `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\alembic.exe check` | Fails if ORM metadata and migrated schema differ. |
 | `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\alembic.exe downgrade base` | Reverses the schema migration (then re-run `upgrade head`). |
 | `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\python.exe -m app.cli check-db` | CLI readiness JSON; exit code 0 only when database and pgvector are ready. |
 | `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\python.exe -m app.cli seed-taxonomy` | Idempotent canonical taxonomy seed; prints JSON counts. |
-| `.\.venv\Scripts\python.exe -m app.worker` | Worker starts and logs heartbeat with DB/pgvector state (Ctrl+C to stop). |
+| `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\python.exe -m app.cli fetch github owner repo` | Fetch/normalize/upsert one source record (also `arxiv IDs...`, `huggingface model\|dataset\|space repo_id`) and print JSON outcome. |
+| `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\python.exe -m app.cli search arxiv "query" --limit 5` | Search a source, normalize/upsert results, and print JSON outcome (also `github`, `huggingface [--resource ...]`). |
+| `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\python.exe -m app.cli enqueue github_fetch --payload '{"owner":"...","repo":"..."}'` | Enqueue a durable job with optional `--idempotency-key`, `--priority`, `--max-attempts`; prints JSON. |
+| `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\python.exe -m app.cli embed --limit 100` | Backfill embeddings for stored projects (optional `--project UUID ...`, `--limit N`, `--force`); prints a JSON summary and fails honestly with `EMBEDDING_UNAVAILABLE` if the configured runtime is missing. |
+| `$env:DATABASE_URL="postgresql+asyncpg://..."; .\.venv\Scripts\python.exe -m app.worker` | Worker claims/retries jobs, runs connector and embedding handlers, and logs DB/pgvector heartbeats (Ctrl+C to stop). |
 
 Integration tests require a dedicated migrated database (CI uses
 `projectscout` on `pgvector/pgvector:pg16`); they clear dynamic tables between
@@ -258,7 +359,7 @@ Run frontend commands from `frontend/`:
 | --- | --- |
 | `npm run lint` | ESLint with Next.js Core Web Vitals and TypeScript rules. |
 | `npm run typecheck` | Generates Next.js route types (`next typegen`) and runs strict `tsc --noEmit`. |
-| `npm run test` | Vitest unit tests (50 tests) for the API client, validation, and profile draft/completeness logic; no backend needed. |
+| `npm run test` | Vitest unit tests (64 tests across 4 files) for the API client, validation, profile draft/completeness logic, and search helpers/filter formatting/link safety; no backend needed. |
 | `npm run build` | Production Next.js build, including compiled rewrites. |
 | `npm run start` | Serve the production build (run `npm run build` first). |
 
@@ -294,59 +395,71 @@ rebuild after changing it.
 | `PUT` | `/api/v1/me/profile` | Partial profile upsert; branch/specialization consistency validation. |
 | `PUT` | `/api/v1/me/skills` | Replaces skill selections (up to 50) with proficiency. |
 | `PUT` | `/api/v1/me/domains` | Replaces domain interests (up to 30). |
+| `POST` | `/api/v1/search` | Authenticated + CSRF/origin + per-user rate limit. Validates trimmed query (2–300 chars), limit (1–50, default 10), and optional hard filters; runs hybrid RRF retrieval + deterministic ranking; persists and returns ranked results with score contributions, explanations, retrieval mode/degraded reason, and project details. |
+| `GET` | `/api/v1/search/{query_id}` | Authenticated owner-scoped replay of a persisted search; `404 NOT_FOUND` for unknown queries or queries owned by another user. |
 | `GET` | `/docs`, `/openapi.json` | Interactive docs and versioned OpenAPI schema (root aliases hidden). |
 
 Errors use `{"error": {"code", "message", "request_id", "details"?}}`, include
 `X-Request-ID`, and rate-limit responses add `Retry-After`. Auth mutations
-require an allowed `Origin`; authenticated mutations require `X-CSRF-Token`.
-Full contracts and planned routes are in [docs/api.md](docs/api.md).
+require an allowed `Origin`; authenticated mutations (including `POST /search`)
+require `X-CSRF-Token`. Full contracts and planned routes are in
+[docs/api.md](docs/api.md).
 
 ## Configuration
 
 | File | Purpose |
 | --- | --- |
-| [`.env.example`](.env.example) | Compose defaults: PostgreSQL credentials/database/ports, API port, and local auth flags `COOKIE_SECURE=false`, `AUTH_DEV_LOG_TOKENS=true`. Copy to `.env`. Local development only. |
-| [`backend/.env.example`](backend/.env.example) | `APP_ENV`, `DEBUG`, `LOG_LEVEL`, `DATABASE_URL`, `CORS_ORIGINS`, session/token TTLs, `COOKIE_SECURE`, `AUTH_DEV_LOG_TOKENS`, `TRUSTED_PROXY_HOPS`, and rate-limit settings. |
+| [`.env.example`](.env.example) | Compose defaults: PostgreSQL credentials/database/ports, API port, local auth flags `COOKIE_SECURE=false`, `AUTH_DEV_LOG_TOKENS=true`, empty optional `GITHUB_TOKEN`/`HUGGINGFACE_TOKEN` placeholders, and Phase 5 embedding/retrieval/ranking overrides (defaults apply when blank). Copy to `.env`. Local development only. |
+| [`backend/.env.example`](backend/.env.example) | `APP_ENV`, `DEBUG`, `LOG_LEVEL`, `DATABASE_URL`, `CORS_ORIGINS`, session/token TTLs, `COOKIE_SECURE`, `AUTH_DEV_LOG_TOKENS`, `TRUSTED_PROXY_HOPS`, auth rate limits, optional source tokens, connector cache/HTTP/source rate-limit settings, worker settings, and Phase 5 `EMBEDDING_*`, `SEARCH_*`, `RANKING_FRESHNESS_HORIZON_DAYS`/`RANKING_WEIGHTS` settings. |
 | [`frontend/.env.example`](frontend/.env.example) | Server-only `BACKEND_URL`. Never prefix with `NEXT_PUBLIC_`. |
 
 `.env` and `.env.local` files are gitignored. Do not commit real credentials or
-API keys; later phases add only placeholder entries to example files. Production
-configuration refuses `AUTH_DEV_LOG_TOKENS=true` and `COOKIE_SECURE=false`.
+API keys; `.env.example` files contain only placeholders and local defaults.
+Production configuration refuses `AUTH_DEV_LOG_TOKENS=true`,
+`COOKIE_SECURE=false`, and `EMBEDDING_PROVIDER=hashing`; optional source tokens
+stay server-side only.
 
 ## Documentation
 
 - [Phase 0 plan](docs/phase-0-plan.md) — approved scope, architecture summary,
   roadmap, risks, and approval record.
 - [Architecture](docs/architecture.md) — system boundaries, request lifecycle,
-  runtime topology, backend modules, configuration, and Phase 2/3 boundaries.
+  runtime topology, backend modules, configuration, worker processing, and
+  Phase 2–5 boundaries.
 - [Database design](docs/database.md) — implemented 30-table schema, enums,
-  constraints, indexes, seed data, provenance, and lifecycle notes.
-- [API design](docs/api.md) — implemented system/auth/taxonomy/profile
-  contracts, frontend integration, and planned later-phase routes.
-- [AI/ML methodology](docs/ai-ml-methodology.md) — embeddings, hybrid RRF
-  retrieval, ranking weights, enrichment, AI provider interface, and grounding.
-- [Evaluation](docs/evaluation.md) — test layers through Phase 3, retrieval and
-  ranking metrics, AI grounding and prompt-injection evaluation.
+  constraints, indexes, seed data, provenance, and Phase 4/5 jobs/cache/source
+  and retrieval/embedding/search data-usage notes.
+- [API design](docs/api.md) — implemented system/auth/taxonomy/profile/search
+  contracts, frontend integration, Phase 4 connector and Phase 5 embedding
+  CLI/worker surfaces, and planned later-phase routes.
+- [AI/ML methodology](docs/ai-ml-methodology.md) — implemented local embedding
+  and hybrid RRF retrieval, ten-component ranking weights, deterministic
+  explanations, plus planned enrichment, AI provider interface, and grounding.
+- [Evaluation](docs/evaluation.md) — test layers through Phase 5, connector
+  fixture/worker coverage, embedding/retrieval/ranking contract coverage,
+  planned judged retrieval metrics, AI grounding and prompt-injection
+  evaluation.
 - [Security](docs/security.md) — implemented foundation/auth/session/CSRF/rate
-  limit/frontend controls, limitations, and planned API/connector/AI safeguards.
+  limit/frontend controls, Phase 4 connector/worker controls, Phase 5
+  search/embedding controls, limitations, and planned AI/deployment safeguards.
 - [Deployment](docs/deployment.md) — local Compose (with `migrate` service),
-  Docker-less fallback, environment variables, and production direction.
-- [Progress](docs/progress.md) — Phase 3 checklist, verification evidence,
+  Docker-less fallback, full environment variables, connector/worker and
+  embedding/search runtime notes, and production direction.
+- [Progress](docs/progress.md) — Phase 5 checklist, verification evidence,
   environment limitations, and next gate. Earlier records:
-  [phase-2-progress.md](docs/phase-2-progress.md) and
+  [phase-4-progress.md](docs/phase-4-progress.md),
+  [phase-3-progress.md](docs/phase-3-progress.md),
+  [phase-2-progress.md](docs/phase-2-progress.md), and
   [phase-1-progress.md](docs/phase-1-progress.md).
 - Mermaid sources: [`docs/diagrams/`](docs/diagrams/).
 
 ## Roadmap
 
-Phase 1 (foundation), Phase 2 (backend foundation: models, migrations, auth,
-profile/taxonomy services, rate limits), and Phase 3 (frontend foundation:
-design system, auth screens, workspace shell, profile builder, typed API
-client) are complete with the Docker runtime and email-delivery caveats
-documented in [docs/progress.md](docs/progress.md). **Phase 4 (source
-connectors) has not started** and awaits user approval. The full 11-phase
-roadmap and estimated 8–12 week solo timeline are in
-[docs/phase-0-plan.md](docs/phase-0-plan.md).
+All **11 roadmap phases** are implemented and verified locally (with the
+Docker, optional ML runtime, live-source, live-LLM, and email-delivery caveats
+documented in [docs/progress.md](docs/progress.md)). Read the engineering
+summary in [docs/case-study.md](docs/case-study.md) and the original approved
+baseline in [docs/phase-0-plan.md](docs/phase-0-plan.md).
 
 ## Product rules
 

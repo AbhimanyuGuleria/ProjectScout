@@ -19,10 +19,10 @@ export function SiteFooter() {
             <div className="mt-5 flex flex-wrap gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-mint-400/25 bg-mint-400/[0.08] px-2.5 py-1 font-mono text-[10px] font-medium tracking-[0.12em] text-mint-300 uppercase">
                 <span className="size-1.5 rounded-full bg-mint-400" />
-                Phase 3 live
+                Phases 1-11 live
               </span>
               <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] text-slate-400 uppercase">
-                3 of 11 phases
+                11 of 11 phases
               </span>
             </div>
           </div>

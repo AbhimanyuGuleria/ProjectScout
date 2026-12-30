@@ -1,0 +1,540 @@
+"""Search orchestration: validation, retrieval, ranking, persistence, and reads."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings
+from app.core.errors import AppError
+from app.models.identity import StudentProfile, UserDomain, UserSkill
+from app.models.personalization import SearchQuery, SearchResult
+from app.models.projects import (
+    Project,
+    ProjectCategory,
+    ProjectDomain,
+    ProjectSource,
+    ProjectTechnology,
+)
+from app.models.taxonomy import (
+    AcademicBranch,
+    BranchDomain,
+    Category,
+    Domain,
+    Skill,
+    SpecializationDomain,
+)
+from app.schemas.search import (
+    ComponentScoreRead,
+    KeywordEvidenceRead,
+    ProjectEnrichmentRead,
+    RetrievalInfoRead,
+    ScoreBreakdownRead,
+    SearchFilters,
+    SearchProjectRead,
+    SearchRequest,
+    SearchResponse,
+    SearchResultRead,
+    SourceFactsRead,
+    SourceRead,
+    TagRead,
+)
+from app.services.embeddings import get_embedding_provider
+from app.services.ranking import (
+    KeywordMatch,
+    ProfilePreferences,
+    ProjectRankingEvidence,
+    RankedProject,
+    RetrievalInputs,
+    SourceRecordFacts,
+    compute_source_quality,
+    keyword_coverage,
+    rank_project,
+)
+from app.services.rate_limit import consume_rate_limits, user_rate_rule
+from app.services.retrieval import RetrievalFilters, retrieve_candidates
+
+_SEARCH_RATE_SCOPE = "search"
+_DEGRADED_REASON = "EMBEDDING_UNAVAILABLE"
+
+
+@dataclass(slots=True)
+class _ProjectBundle:
+    project: Project
+    sources: list[ProjectSource]
+    technologies: list[TagRead]
+    domains: list[TagRead]
+    categories: list[TagRead]
+
+
+def _filter_error(field: str, message: str) -> dict[str, Any]:
+    return {
+        "location": ["body", "filters", field],
+        "message": message,
+        "type": "value_error",
+    }
+
+
+async def _validate_filters(db: AsyncSession, filters: SearchFilters) -> None:
+    details: list[dict[str, Any]] = []
+    if filters.branch_id is not None and await db.get(AcademicBranch, filters.branch_id) is None:
+        details.append(_filter_error("branch_id", "Unknown academic branch."))
+    if filters.category_id is not None and await db.get(Category, filters.category_id) is None:
+        details.append(_filter_error("category_id", "Unknown project category."))
+    if filters.domain_ids:
+        existing_domains = set(
+            (await db.scalars(select(Domain.id).where(Domain.id.in_(filters.domain_ids)))).all()
+        )
+        if any(domain_id not in existing_domains for domain_id in filters.domain_ids):
+            details.append(
+                _filter_error("domain_ids", "One or more selected domains do not exist.")
+            )
+    if filters.technology_ids:
+        existing_skills = set(
+            (await db.scalars(select(Skill.id).where(Skill.id.in_(filters.technology_ids)))).all()
+        )
+        if any(skill_id not in existing_skills for skill_id in filters.technology_ids):
+            details.append(
+                _filter_error("technology_ids", "One or more selected technologies do not exist.")
+            )
+    if details:
+        raise AppError(
+            code="VALIDATION_ERROR",
+            message="Request validation failed.",
+            status_code=422,
+            details=details,
+        )
+
+
+async def _load_project_bundles(
+    db: AsyncSession,
+    project_ids: list[UUID],
+) -> dict[UUID, _ProjectBundle]:
+    if not project_ids:
+        return {}
+    projects = (await db.scalars(select(Project).where(Project.id.in_(project_ids)))).all()
+    sources = (
+        await db.scalars(
+            select(ProjectSource)
+            .where(ProjectSource.project_id.in_(project_ids))
+            .order_by(
+                ProjectSource.project_id,
+                ProjectSource.source,
+                ProjectSource.external_id,
+            )
+        )
+    ).all()
+
+    sources_by_project: dict[UUID, list[ProjectSource]] = {}
+    for source in sources:
+        sources_by_project.setdefault(source.project_id, []).append(source)
+
+    technology_rows = (
+        await db.execute(
+            select(
+                ProjectTechnology.project_id,
+                Skill.id,
+                Skill.slug,
+                Skill.name,
+                ProjectTechnology.derivation_method,
+                ProjectTechnology.confidence,
+            )
+            .join(Skill, Skill.id == ProjectTechnology.skill_id)
+            .where(ProjectTechnology.project_id.in_(project_ids))
+            .order_by(ProjectTechnology.project_id, Skill.sort_order, Skill.name)
+        )
+    ).all()
+    domain_rows = (
+        await db.execute(
+            select(
+                ProjectDomain.project_id,
+                Domain.id,
+                Domain.slug,
+                Domain.name,
+                ProjectDomain.derivation_method,
+                ProjectDomain.confidence,
+            )
+            .join(Domain, Domain.id == ProjectDomain.domain_id)
+            .where(ProjectDomain.project_id.in_(project_ids))
+            .order_by(ProjectDomain.project_id, Domain.sort_order, Domain.name)
+        )
+    ).all()
+    category_rows = (
+        await db.execute(
+            select(
+                ProjectCategory.project_id,
+                Category.id,
+                Category.slug,
+                Category.name,
+                ProjectCategory.derivation_method,
+                ProjectCategory.confidence,
+            )
+            .join(Category, Category.id == ProjectCategory.category_id)
+            .where(ProjectCategory.project_id.in_(project_ids))
+            .order_by(ProjectCategory.project_id, Category.sort_order, Category.name)
+        )
+    ).all()
+
+    def _group_tags(rows: Sequence[Any]) -> dict[UUID, list[TagRead]]:
+        grouped: dict[UUID, list[TagRead]] = {}
+        for project_id, tag_id, slug, name, derivation_method, confidence in rows:
+            grouped.setdefault(project_id, []).append(
+                TagRead(
+                    id=tag_id,
+                    slug=slug,
+                    name=name,
+                    derivation_method=derivation_method,
+                    confidence=confidence,
+                )
+            )
+        return grouped
+
+    technologies = _group_tags(technology_rows)
+    domains = _group_tags(domain_rows)
+    categories = _group_tags(category_rows)
+
+    return {
+        project.id: _ProjectBundle(
+            project=project,
+            sources=sources_by_project.get(project.id, []),
+            technologies=technologies.get(project.id, []),
+            domains=domains.get(project.id, []),
+            categories=categories.get(project.id, []),
+        )
+        for project in projects
+    }
+
+
+async def _load_profile_preferences(db: AsyncSession, user_id: UUID) -> ProfilePreferences:
+    profile = await db.scalar(select(StudentProfile).where(StudentProfile.user_id == user_id))
+    skill_ids = frozenset(
+        (await db.scalars(select(UserSkill.skill_id).where(UserSkill.user_id == user_id))).all()
+    )
+    interest_domain_ids = frozenset(
+        (await db.scalars(select(UserDomain.domain_id).where(UserDomain.user_id == user_id))).all()
+    )
+    branch_domain_ids: set[UUID] = set()
+    if profile is not None and profile.academic_branch_id is not None:
+        branch_domain_ids.update(
+            (
+                await db.scalars(
+                    select(BranchDomain.domain_id).where(
+                        BranchDomain.branch_id == profile.academic_branch_id
+                    )
+                )
+            ).all()
+        )
+    if profile is not None and profile.specialization_id is not None:
+        branch_domain_ids.update(
+            (
+                await db.scalars(
+                    select(SpecializationDomain.domain_id).where(
+                        SpecializationDomain.specialization_id == profile.specialization_id
+                    )
+                )
+            ).all()
+        )
+    has_branch = profile is not None and (
+        profile.academic_branch_id is not None or profile.specialization_id is not None
+    )
+    return ProfilePreferences(
+        branch_domain_ids=frozenset(branch_domain_ids),
+        has_branch=has_branch,
+        interest_domain_ids=interest_domain_ids,
+        skill_ids=skill_ids,
+        preferred_difficulty=profile.preferred_difficulty if profile is not None else None,
+        available_duration=profile.available_duration if profile is not None else None,
+        available_hardware=profile.available_hardware if profile is not None else None,
+        preferred_category_id=profile.preferred_category_id if profile is not None else None,
+    )
+
+
+def _project_document_text(bundle: _ProjectBundle) -> str:
+    project = bundle.project
+    return " ".join(
+        part for part in (project.title, project.summary or "", project.description or "") if part
+    )
+
+
+def _build_ranking_evidence(
+    bundle: _ProjectBundle,
+    *,
+    now: datetime,
+    freshness_horizon_days: int,
+) -> ProjectRankingEvidence:
+    project = bundle.project
+    source_facts = compute_source_quality(
+        [
+            SourceRecordFacts(
+                source=source.source.value,
+                has_url=bool(source.source_url),
+                has_attribution=bool(source.attribution),
+                retrieved_at=source.retrieved_at,
+                source_updated_at=source.source_updated_at,
+                source_created_at=source.source_created_at,
+            )
+            for source in bundle.sources
+        ],
+        project_source_updated_at=project.source_updated_at,
+        project_published_at=project.published_at,
+        now=now,
+        freshness_horizon_days=freshness_horizon_days,
+    )
+    return ProjectRankingEvidence(
+        project_id=project.id,
+        domain_ids=frozenset(tag.id for tag in bundle.domains),
+        technology_ids=frozenset(tag.id for tag in bundle.technologies),
+        category_ids=frozenset(tag.id for tag in bundle.categories),
+        difficulty_level=project.difficulty_level,
+        estimated_duration=project.estimated_duration,
+        hardware_level=project.hardware_level,
+        source_facts=source_facts,
+    )
+
+
+def _build_project_read(bundle: _ProjectBundle) -> SearchProjectRead:
+    project = bundle.project
+    return SearchProjectRead(
+        id=project.id,
+        title=project.title,
+        summary=project.summary,
+        description=project.description,
+        primary_language=project.primary_language,
+        license=project.license,
+        stars_count=project.stars_count,
+        forks_count=project.forks_count,
+        source_created_at=project.source_created_at,
+        source_updated_at=project.source_updated_at,
+        published_at=project.published_at,
+        sources=[
+            SourceRead(
+                id=source.id,
+                source=source.source,
+                external_id=source.external_id,
+                source_url=source.source_url,
+                source_updated_at=source.source_updated_at,
+                retrieved_at=source.retrieved_at,
+                attribution=source.attribution,
+            )
+            for source in bundle.sources
+        ],
+        technologies=bundle.technologies,
+        domains=bundle.domains,
+        categories=bundle.categories,
+        enrichment=ProjectEnrichmentRead(
+            difficulty_level=project.difficulty_level,
+            difficulty_confidence=project.difficulty_confidence,
+            estimated_duration=project.estimated_duration,
+            duration_confidence=project.duration_confidence,
+            hardware_level=project.hardware_level,
+            hardware_confidence=project.hardware_confidence,
+            enrichment_method=project.enrichment_method,
+            enriched_at=project.enriched_at,
+        ),
+    )
+
+
+def _validated_breakdown(raw: dict[str, Any]) -> ScoreBreakdownRead:
+    components = raw.get("components", {})
+    return ScoreBreakdownRead(
+        components={
+            key: ComponentScoreRead.model_validate(value) for key, value in components.items()
+        },
+        active_weight_total=float(raw.get("active_weight_total", 0.0)),
+        missing_evidence=list(raw.get("missing_evidence", [])),
+        no_preference=list(raw.get("no_preference", [])),
+        keyword=KeywordEvidenceRead.model_validate(raw.get("keyword", {})),
+        source_facts=SourceFactsRead.model_validate(raw.get("source_facts", {})),
+    )
+
+
+def _retrieval_info(embedding_model: str | None) -> RetrievalInfoRead:
+    if embedding_model is not None:
+        return RetrievalInfoRead(mode="hybrid", degraded_reason=None)
+    return RetrievalInfoRead(mode="keyword_only", degraded_reason=_DEGRADED_REASON)
+
+
+def _persisted_filters(filters: SearchFilters) -> dict[str, Any]:
+    return filters.model_dump(mode="json")
+
+
+async def execute_search(
+    db: AsyncSession,
+    settings: Settings,
+    user_id: UUID,
+    request: SearchRequest,
+) -> SearchResponse:
+    """Run hybrid retrieval, rank candidates, persist the search, and return it."""
+    if settings.rate_limit_enabled:
+        await consume_rate_limits(
+            db,
+            [
+                user_rate_rule(
+                    scope=_SEARCH_RATE_SCOPE,
+                    user_id=user_id,
+                    limit=settings.search_rate_limit_requests,
+                    window_seconds=settings.search_rate_limit_window_seconds,
+                )
+            ],
+        )
+    await _validate_filters(db, request.filters)
+
+    provider = get_embedding_provider(settings)
+    outcome = await retrieve_candidates(
+        db,
+        settings,
+        provider,
+        query_text=request.query,
+        filters=RetrievalFilters(
+            difficulty=request.filters.difficulty,
+            duration=request.filters.duration,
+            hardware=request.filters.hardware,
+            branch_id=request.filters.branch_id,
+            domain_ids=tuple(request.filters.domain_ids),
+            technology_ids=tuple(request.filters.technology_ids),
+            category_id=request.filters.category_id,
+        ),
+    )
+
+    candidate_ids = [candidate.project_id for candidate in outcome.candidates]
+    bundles = await _load_project_bundles(db, candidate_ids)
+    preferences = await _load_profile_preferences(db, user_id)
+    now = datetime.now(UTC)
+
+    ranked_entries: list[tuple[float, float, str, RankedProject, _ProjectBundle]] = []
+    for candidate in outcome.candidates:
+        bundle = bundles.get(candidate.project_id)
+        if bundle is None:
+            continue
+        evidence = _build_ranking_evidence(
+            bundle,
+            now=now,
+            freshness_horizon_days=settings.ranking_freshness_horizon_days,
+        )
+        keyword_match: KeywordMatch = keyword_coverage(
+            request.query,
+            _project_document_text(bundle),
+        )
+        ranked = rank_project(
+            evidence=evidence,
+            preferences=preferences,
+            retrieval=RetrievalInputs(
+                semantic_similarity=candidate.cosine_similarity,
+                keyword_match=keyword_match,
+            ),
+            weights=settings.ranking_weights,
+        )
+        ranked_entries.append(
+            (
+                -ranked.final_score,
+                -candidate.rrf_score,
+                candidate.project_id.hex,
+                ranked,
+                bundle,
+            )
+        )
+    ranked_entries.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+    selected = ranked_entries[: request.limit]
+
+    search_query = SearchQuery(
+        user_id=user_id,
+        query_text=request.query,
+        filters=_persisted_filters(request.filters),
+        embedding_model=outcome.embedding_model,
+    )
+    db.add(search_query)
+    await db.flush()
+    await db.refresh(search_query)
+
+    persisted: list[tuple[SearchResult, RankedProject, _ProjectBundle]] = []
+    for rank_position, (_, _, _, ranked, bundle) in enumerate(selected, start=1):
+        row = SearchResult(
+            search_query_id=search_query.id,
+            project_id=ranked.project_id,
+            rank_position=rank_position,
+            final_score=ranked.final_score,
+            score_contributions=ranked.contributions,
+            explanation=ranked.explanation,
+        )
+        db.add(row)
+        persisted.append((row, ranked, bundle))
+    await db.flush()
+    result_rows = [
+        SearchResultRead(
+            id=row.id,
+            rank_position=row.rank_position,
+            final_score=ranked.final_score,
+            score_contributions=_validated_breakdown(ranked.contributions),
+            explanation=ranked.explanation,
+            project=_build_project_read(bundle),
+        )
+        for row, ranked, bundle in persisted
+    ]
+    await db.commit()
+
+    return SearchResponse(
+        query_id=search_query.id,
+        query=search_query.query_text,
+        filters=request.filters,
+        embedding_model=outcome.embedding_model,
+        retrieval=_retrieval_info(outcome.embedding_model),
+        results=result_rows,
+        created_at=search_query.created_at,
+    )
+
+
+async def get_search(
+    db: AsyncSession,
+    user_id: UUID,
+    query_id: UUID,
+) -> SearchResponse:
+    """Return a persisted, owner-scoped search result set."""
+    search_query = await db.scalar(
+        select(SearchQuery).where(
+            SearchQuery.id == query_id,
+            SearchQuery.user_id == user_id,
+        )
+    )
+    if search_query is None:
+        raise AppError(code="NOT_FOUND", message="Search not found.", status_code=404)
+
+    result_rows = (
+        await db.scalars(
+            select(SearchResult)
+            .where(SearchResult.search_query_id == search_query.id)
+            .order_by(SearchResult.rank_position.asc())
+        )
+    ).all()
+    project_ids = [row.project_id for row in result_rows]
+    bundles = await _load_project_bundles(db, project_ids)
+
+    results: list[SearchResultRead] = []
+    for row in result_rows:
+        bundle = bundles.get(row.project_id)
+        if bundle is None:
+            continue
+        results.append(
+            SearchResultRead(
+                id=row.id,
+                rank_position=row.rank_position,
+                final_score=row.final_score,
+                score_contributions=_validated_breakdown(row.score_contributions),
+                explanation=row.explanation,
+                project=_build_project_read(bundle),
+            )
+        )
+    return SearchResponse(
+        query_id=search_query.id,
+        query=search_query.query_text,
+        filters=SearchFilters.model_validate(search_query.filters),
+        embedding_model=search_query.embedding_model,
+        retrieval=_retrieval_info(search_query.embedding_model),
+        results=results,
+        created_at=search_query.created_at,
+    )

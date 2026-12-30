@@ -1,0 +1,24 @@
+{
+  "id": 123456,
+  "full_name": "example-org/quantum-notes",
+  "html_url": "https://github.com/example-org/quantum-notes",
+  "description": "A reproducible toolkit for quantum circuit experiments.",
+  "language": "Python",
+  "license": {
+    "spdx_id": "MIT",
+    "name": "MIT License"
+  },
+  "stargazers_count": 420,
+  "forks_count": 35,
+  "created_at": "2024-01-15T10:00:00Z",
+  "updated_at": "2026-01-20T12:30:00Z",
+  "owner": {
+    "login": "example-org"
+  },
+  "default_branch": "main",
+  "archived": false,
+  "topics": [
+    "quantum",
+    "education"
+  ]
+}

@@ -608,6 +608,7 @@ dependencies = [
     { name = "asyncpg" },
     { name = "email-validator" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "pgvector" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -618,7 +619,6 @@ dependencies = [
 
 [package.optional-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -635,7 +635,7 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.32,<1" },
     { name = "email-validator", specifier = ">=2.2,<3" },
     { name = "fastapi", specifier = ">=0.170,<0.171" },
-    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.29,<0.30" },
+    { name = "httpx", specifier = ">=0.29,<0.30" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.5,<3" },
     { name = "pgserver", marker = "python_full_version < '3.13' and extra == 'localdb'", specifier = ">=0.1.4,<0.2" },
     { name = "pgvector", specifier = ">=0.4,<1" },

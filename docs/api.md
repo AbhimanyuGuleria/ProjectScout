@@ -1,11 +1,13 @@
 # API Design
 
 **Status:** System, authentication/session, taxonomy, and profile endpoints are
-implemented (Phases 1–2) and consumed by the Phase 3 frontend through
-same-origin `/api/v1/*` rewrites. Search, projects, saved items, comparisons,
-reports, roadmaps, and job polling are planned for later phases and are not
-available yet. Implemented request/response schemas are published at
-`/openapi.json` and `/docs`.
+implemented (Phases 1–2) and consumed by the frontend through same-origin
+`/api/v1/*` rewrites. Phase 4 adds connector fetch/search/enqueue CLI commands
+and worker job handling. Phase 5 adds authenticated `POST /search` and
+`GET /search/{query_id}`, embedding CLI/worker jobs, and the `/workspace/search`
+UI. Project detail pages, saved items, comparisons, reports, roadmaps, and job
+polling remain planned for later phases and are not available yet. Implemented
+request/response schemas are published at `/openapi.json` and `/docs`.
 
 ## 1. Conventions
 
@@ -405,10 +407,80 @@ return HTTP 422 with `location = ["body", "domain_ids"]` and
 `One or more selected domains do not exist.`, leaving prior selections
 unchanged. Response: `{"domains": [...]}` in canonical order.
 
-## 6. Implemented Rate Limits (Phase 2)
+## 6. Search Endpoints (Phase 5)
+
+Both search endpoints require an authenticated session. They are consumed by
+`/workspace/search` and return the same response shape.
+
+### `POST /api/v1/search`
+
+Requires an authenticated session plus the CSRF header and allowed `Origin`
+(authenticated mutation rules). Runs the retrieval/ranking pipeline and persists
+the query and ranked result snapshots in `search_queries` and `search_results`.
+
+Request body (`extra="forbid"`):
+
+```json
+{
+  "query": "vision transformer image classification",
+  "limit": 10,
+  "filters": {
+    "branch_id": null,
+    "category_id": null,
+    "domain_ids": [],
+    "technology_ids": [],
+    "difficulty": "advanced",
+    "duration": null,
+    "hardware": null
+  }
+}
+```
+
+- `query`: trimmed string, 2–300 characters.
+- `limit`: integer 1–50, default 10 (booleans rejected).
+- `filters`: all fields optional. `branch_id` and `category_id` are taxonomy
+  UUIDs; `domain_ids` (max 20) and `technology_ids` (max 50) are UUID lists that
+  must not contain duplicates; `difficulty`, `duration`, and `hardware` use the
+  seeded constraint enum values. Unknown taxonomy IDs return HTTP 422
+  `VALIDATION_ERROR` with field-level `details`. Hard filters exclude
+  non-matching projects in SQL before retrieval fusion; soft preferences come
+  from the user's saved profile.
+- No filters object is required; omitting it applies no hard filters.
+
+Response (`SearchResponse`):
+
+- `query_id`, `query`, `filters`, `created_at`.
+- `embedding_model`: active embedding config identifier when semantic retrieval
+  ran, otherwise `null`.
+- `retrieval`: `{mode: "hybrid" | "keyword_only", degraded_reason}`. Embedding
+  failures (for example missing local model runtime with
+  `EMBEDDING_DEPENDENCY_MISSING`) degrade truthfully to
+  `{"mode": "keyword_only", "degraded_reason": "EMBEDDING_UNAVAILABLE"}`.
+- `results`: ordered by `rank_position` with `id`, `final_score`,
+  `score_contributions` (ten component scores/weights/contributions, statuses,
+  active weight total, keyword query/matched terms, source facts), deterministic
+  `explanation`, and `project` (source facts, sources with `retrieved_at`,
+  derived tags, and heuristic enrichment kept distinct).
+
+Rate limit: per authenticated user, `SEARCH_RATE_LIMIT_REQUESTS=30` per
+`SEARCH_RATE_LIMIT_WINDOW_SECONDS=60` fixed window (bucket
+`search:user:<user-id digest>`), returning HTTP 429 `RATE_LIMITED` with
+`Retry-After`. A disabled rate-limit setting (`RATE_LIMIT_ENABLED=false`) skips
+the check (tests/local tuning only).
+
+### `GET /api/v1/search/{query_id}`
+
+Returns a persisted search response for its owner. Requires authentication; a
+missing query or a query owned by another user returns HTTP 404 `NOT_FOUND`.
+`retrieval` is derived from the stored embedding model identifier. Stored rank
+order, final scores, score contributions, and explanations are returned as
+snapshots, while project/source/tag/enrichment payloads are rehydrated from the
+current stored rows.
+
+## 7. Implemented Rate Limits (Phases 2 and 5)
 
 Fixed-window counters live in `rate_limit_counters` in PostgreSQL, so limits are
-shared across API instances. Defaults use a 15-minute window
+shared across API instances. Auth defaults use a 15-minute window
 (`AUTH_RATE_LIMIT_WINDOW_SECONDS=900`):
 
 | Endpoint | Bucket(s) | Default limit per window |
@@ -418,6 +490,7 @@ shared across API instances. Defaults use a 15-minute window
 | `POST /auth/verify-email` | client IP | `VERIFY_EMAIL_RATE_LIMIT_IP=30` |
 | `POST /auth/password-reset/request` | client IP + normalized account email | `PASSWORD_RESET_RATE_LIMIT_IP=20`, `PASSWORD_RESET_RATE_LIMIT_ACCOUNT=5` |
 | `POST /auth/password-reset/confirm` | client IP | `PASSWORD_RESET_CONFIRM_RATE_LIMIT_IP=20` |
+| `POST /search` | authenticated user | `SEARCH_RATE_LIMIT_REQUESTS=30` per `SEARCH_RATE_LIMIT_WINDOW_SECONDS=60` |
 
 Identifiers are SHA-256-hashed into bucket keys. Counters are incremented and
 committed before returning HTTP 429 so blocked attempts remain limited.
@@ -426,23 +499,81 @@ not production). The client IP is the TCP peer address unless
 `TRUSTED_PROXY_HOPS` (0–5) is configured, in which case the corresponding
 entry from `X-Forwarded-For` is used when it parses as an IP address.
 
-## 7. Planned API Surface (Later Phases)
+## 8. Connector and Embedding CLI / Worker Surface (Not HTTP)
+
+These commands operate on the backend database and source APIs; they are not
+exposed through FastAPI and have no browser/UI surface yet. All commands print
+JSON to stdout and return a non-zero exit code on failure.
+
+```text
+python -m app.cli fetch github OWNER REPO
+python -m app.cli fetch arxiv ID [ID ...]
+python -m app.cli fetch huggingface {model,dataset,space} REPO_ID
+
+python -m app.cli search github QUERY [--limit N]
+python -m app.cli search arxiv QUERY [--limit N]
+python -m app.cli search huggingface QUERY [--resource {model,dataset,space}] [--limit N]
+
+python -m app.cli enqueue JOB_TYPE [--payload JSON_OBJECT]
+    [--idempotency-key KEY] [--priority N] [--max-attempts N]
+
+python -m app.cli embed [--project UUID ...] [--limit N] [--force]
+```
+
+- **Fetch/search behavior:** each command validates its inputs, uses the
+  PostgreSQL payload cache when enabled, consumes the source's rate-limit bucket
+  on a cache miss, calls only the source's allowlisted HTTPS API host, parses
+  and validates the response, and upserts normalized records into
+  `projects`/`project_sources` without modifying enrichment fields.
+- **Success output:** fetch/search print a `ConnectorOutcome` JSON object:
+  `source`, `resource`, `params`, `retrieved_at`, `from_cache`, `count`, and
+  `records` (each with `project_id`, `project_source_id`, `source`,
+  `external_id`, `source_url`, and `created`). `retrieved_at` is the payload
+  fetch time and is preserved from the cached row on a cache hit. Search
+  `limit` defaults to 10 (validated range 1..50); arXiv fetch accepts 1..50 IDs.
+- **Enqueue output:** `enqueue` prints the job representation (`id`, `job_type`,
+  `status`, `payload`, `priority`, `attempts`, `max_attempts`,
+  `idempotency_key`, timestamps/lease fields, `result`, error fields) plus a
+  boolean `created`. Reusing an idempotency key returns the existing job with
+  `created: false`. Payload keys are validated by the worker when the job runs.
+- **Errors:** expected failures print
+  `{"error": {"code": "...", "message": "...", "details": ...?}}`. Connector
+  errors use stable `CONNECTOR_*` codes (`CONNECTOR_INVALID_INPUT`,
+  `CONNECTOR_INVALID_URL`, `CONNECTOR_INVALID_PAYLOAD`,
+  `CONNECTOR_INVALID_JSON`, `CONNECTOR_NOT_FOUND`, `CONNECTOR_FORBIDDEN`,
+  `CONNECTOR_RATE_LIMITED` with optional `details.retry_after_seconds`,
+  `CONNECTOR_TIMEOUT`, `CONNECTOR_NETWORK_ERROR`,
+  `CONNECTOR_RESPONSE_TOO_LARGE`, `CONNECTOR_REDIRECT_BLOCKED`,
+  `CONNECTOR_HTTP_ERROR`); enqueue validation failures use `VALIDATION_ERROR`.
+- **Embedding backfill (`embed`):** embeds selected projects (`--project`
+  repeatable) or up to `--limit` projects (default 100) using the configured
+  local provider, skipping current embeddings unless `--force` is set. Prints a
+  JSON summary (embedded/skipped/failed counts and outcomes) and exits non-zero
+  on failure. Embedding errors expose stable codes such as
+  `EMBEDDING_DEPENDENCY_MISSING`, `EMBEDDING_MODEL_LOAD_FAILED`,
+  `EMBEDDING_ENCODE_FAILED`, and `EMBEDDING_INVALID_VECTOR`; no placeholder
+  vectors are written.
+- **Worker job types:** `github_fetch`, `github_search`, `arxiv_fetch`,
+  `arxiv_search`, `huggingface_fetch`, and `huggingface_search` (Phase 4), plus
+  `embed_project` (`{project_id, force?}`) and `embedding_backfill`
+  (`{project_ids?, limit?, force?}`) (Phase 5). Payload contracts are listed in
+  [architecture.md](architecture.md#6-background-processing). The worker stores
+  the same outcome/error JSON in the job result/error fields; `EmbeddingError`
+  maps to a worker failure preserving code, message, and retry classification.
+- **No public polling API yet:** `GET /jobs/{job_id}` remains planned; inspect
+  jobs directly in PostgreSQL or via CLI output for now.
+
+## 9. Planned API Surface (Later Phases)
 
 These routes are **design targets**, not implemented behavior. Final request and
 response schemas will be added with their phases and exposed in OpenAPI.
 
-### Search and projects
+### Projects
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/search` | Run hybrid retrieval, persist `search_queries` and `search_results`, return ranked results with score contributions and deterministic explanations. |
-| `GET` | `/search/{query_id}` | Re-read a previous search and its results. |
 | `GET` | `/projects/{project_id}` | Project detail with source records, attribution, `retrieved_at`, evidence tags, and derived fields labelled. |
 | `POST` | `/projects/{project_id}/views` | Record a project view for the authenticated user (or accepted anonymous view policy). |
-
-Search requests may include query text and optional filters/constraints
-(branch, domains, technologies, difficulty, duration, hardware, project type).
-Every result must carry evidence/source identifiers and score breakdowns.
 
 ### Saved projects, comparisons, and reports
 
@@ -466,17 +597,19 @@ Long-running generation and connector work uses `jobs`. Endpoints that trigger
 AI while no provider is configured return HTTP 503 with a stable error code;
 non-AI features continue to work.
 
-## 8. Pagination, Limits, and Rate Controls
+## 10. Pagination, Limits, and Rate Controls
 
 - List endpoints use bounded `limit` and cursor or offset pagination defined
-  with the endpoint in its phase.
+  with the endpoint in its phase (`POST /search` accepts `limit` 1–50, default
+  10).
 - Request body sizes, string lengths, comparison set sizes, and query lengths
-  are bounded by Pydantic validators (for example profile limits above).
-- Sensitive endpoints (auth now; search and AI generation later) are rate
+  are bounded by Pydantic validators (for example profile limits and search
+  limits above).
+- Sensitive endpoints (auth and search now; AI generation later) are rate
   limited using `rate_limit_counters` and return HTTP 429 (`RATE_LIMITED`) with
   retry guidance.
 
-## 9. Response Data Rules
+## 11. Response Data Rules
 
 - Source facts, heuristic estimates, and AI-generated content use distinct
   fields/objects so the frontend never has to guess their origin.

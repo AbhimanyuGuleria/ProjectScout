@@ -27,6 +27,7 @@ import {
 import { useAuth } from "@/components/providers/auth-provider";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { EmptyPanel, ErrorPanel } from "@/components/ui/state-panel";
+import { ActivityHub } from "@/components/workspace/activity-hub";
 import { CompletenessRing } from "@/components/workspace/completeness-ring";
 import { api, describeError } from "@/lib/api";
 import {
@@ -72,32 +73,48 @@ const UPCOMING_PHASES = [
     status: "Live now",
     live: true,
     title: "Profile workspace",
-    body: "Build and refine the academic compass every future match depends on.",
+    body: "Build and refine the academic compass every ranked match depends on.",
     icon: Compass,
   },
   {
     phase: "Phase 4",
-    status: "Planned",
-    live: false,
+    status: "Live now",
+    live: true,
     title: "Verified sources",
-    body: "Connectors fetch real projects, papers, and datasets with provenance and retrieved_at.",
+    body: "GitHub, arXiv, and Hugging Face connectors store real projects with provenance and retrieved_at.",
     icon: Database,
   },
   {
-    phase: "Phases 5–6",
-    status: "Planned",
-    live: false,
-    title: "Match & compare",
-    body: "Hybrid retrieval, deterministic score breakdowns, and side-by-side comparisons.",
+    phase: "Phase 5",
+    status: "Live now",
+    live: true,
+    title: "Ranked search",
+    body: "Hybrid pgvector + full-text retrieval with a deterministic ten-component ranker and score breakdowns.",
     icon: Telescope,
   },
   {
+    phase: "Phase 6",
+    status: "Live now",
+    live: true,
+    title: "Compare & save",
+    body: "Project detail pages, saved projects, deterministic comparison matrices, and optional grounded AI summaries.",
+    icon: Layers,
+  },
+  {
     phase: "Phase 7",
-    status: "Planned",
-    live: false,
+    status: "Live now",
+    live: true,
     title: "Evidence roadmaps",
-    body: "Gap analysis and learning roadmaps that cite stored evidence, never invented links.",
+    body: "Deterministic gap analysis and ordered heuristic learning roadmaps citing stored evidence only.",
     icon: Route,
+  },
+  {
+    phase: "Phase 8",
+    status: "Live now",
+    live: true,
+    title: "Dashboard & planning hub",
+    body: "Live workspace counts, recent searches, and recently viewed projects connected across every screen.",
+    icon: Sparkles,
   },
 ] as const;
 
@@ -163,20 +180,27 @@ function OverviewSkeleton() {
 function NextStepCard({ item }: { item: CompletenessItem | null }) {
   if (!item) {
     return (
-      <div className="glass-inset flex items-start gap-3 rounded-2xl border-mint-400/20 bg-mint-400/[0.05] p-4">
+      <Link
+        href="/workspace/search"
+        className="glass-inset group flex items-start gap-3 rounded-2xl border-mint-400/20 bg-mint-400/[0.05] p-4 transition-all duration-200 hover:border-mint-300/40 hover:bg-mint-400/[0.08]"
+      >
         <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-mint-400/30 bg-mint-400/10 text-mint-300">
           <CircleCheck aria-hidden="true" className="size-4" />
         </span>
-        <div>
-          <p className="text-[13px] font-medium text-mint-100">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-medium text-mint-100">
             All 11 signals are saved
-          </p>
-          <p className="mt-1 text-xs leading-5 text-slate-400">
-            Your profile is fully calibrated. Phase 4 source connectors can use
-            it the moment they ship.
-          </p>
-        </div>
-      </div>
+          </span>
+          <span className="mt-1 block text-xs leading-5 text-slate-400">
+            Your profile is fully calibrated. Ranked project search can use
+            every signal now.
+          </span>
+        </span>
+        <ArrowRight
+          aria-hidden="true"
+          className="mt-1 size-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-mint-200"
+        />
+      </Link>
     );
   }
 
@@ -333,17 +357,26 @@ export function WorkspaceOverview() {
             Your academic compass
           </h1>
           <p className="pretty mt-2 max-w-2xl text-sm leading-6 text-slate-400">
-            Everything ProjectScout currently knows about your goals, skills,
-            and constraints — and an honest view of what comes next.
+            Everything ProjectScout knows about your goals, skills, and
+            constraints — and how those signals feed ranked project search.
           </p>
         </div>
-        <Link
-          href="/workspace/profile"
-          className={buttonClasses({ size: "md", className: "self-start sm:self-auto" })}
-        >
-          <SquarePen aria-hidden="true" className="size-4" />
-          {hasAnySavedData ? "Refine profile" : "Build your profile"}
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <Link
+            href="/workspace/search"
+            className={buttonClasses({ variant: "secondary", size: "md" })}
+          >
+            <Telescope aria-hidden="true" className="size-4" />
+            Search projects
+          </Link>
+          <Link
+            href="/workspace/profile"
+            className={buttonClasses({ size: "md" })}
+          >
+            <SquarePen aria-hidden="true" className="size-4" />
+            {hasAnySavedData ? "Refine profile" : "Build your profile"}
+          </Link>
+        </div>
       </div>
 
       {taxonomyError ? (
@@ -380,6 +413,8 @@ export function WorkspaceOverview() {
         <OverviewSkeleton />
       ) : (
         <>
+          <ActivityHub />
+
           {/* Row 1: completeness + session */}
           <div className="grid gap-5 lg:grid-cols-[1.15fr_0.85fr]">
             <section className="glass-panel relative overflow-hidden rounded-3xl p-6">
@@ -401,8 +436,8 @@ export function WorkspaceOverview() {
                   </h2>
                   <p className="pretty mt-2 text-sm leading-6 text-slate-400">
                     {completeness.completed} of {completeness.total} profile
-                    signals are saved. Each one makes future matches more
-                    precise and easier to explain.
+                    signals are saved. Each one makes ranked search results
+                    more precise and easier to explain.
                   </p>
                   <div className="mt-4">
                     <NextStepCard item={completeness.nextItem} />
@@ -623,7 +658,7 @@ export function WorkspaceOverview() {
                     No learning goals written yet
                   </p>
                   <p className="mt-1.5 text-[13px] leading-6 text-slate-400">
-                    Describe what you want to learn or build. Future matching
+                    Describe what you want to learn or build. Ranked search
                     uses this as one signal among many.
                   </p>
                 </div>
@@ -795,12 +830,12 @@ export function WorkspaceOverview() {
                 </h2>
               </div>
               <p className="max-w-md text-[13px] leading-5 text-slate-400">
-                Planned phases are not available yet and never show simulated
-                results. They appear here as each one ships.
+                All core workspace phases are live and backed by PostgreSQL +
+                pgvector, with no simulated or placeholder results.
               </p>
             </div>
 
-            <ol className="relative mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <ol className="relative mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {UPCOMING_PHASES.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -862,8 +897,8 @@ export function WorkspaceOverview() {
 
             <p className="relative mt-4 flex items-center gap-2 text-[11px] text-slate-500">
               <Gauge aria-hidden="true" className="size-3.5 text-slate-500" />
-              ProjectScout is 3 of 11 planned phases in. Nothing on this page is
-              simulated or placeholder data.
+              All 11 ProjectScout phases are implemented and verified locally.
+              Nothing on this page is simulated or placeholder data.
             </p>
           </section>
         </>

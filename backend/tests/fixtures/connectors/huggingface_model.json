@@ -1,0 +1,21 @@
+{
+  "id": "example-lab/tiny-classifier",
+  "author": "example-lab",
+  "createdAt": "2024-03-01T09:00:00.000Z",
+  "lastModified": "2026-02-10T08:15:00.000Z",
+  "private": false,
+  "gated": false,
+  "pipeline_tag": "text-classification",
+  "library_name": "transformers",
+  "tags": [
+    "transformers",
+    "text-classification",
+    "en"
+  ],
+  "downloads": 12000,
+  "likes": 84,
+  "cardData": {
+    "license": "apache-2.0",
+    "short_description": "A compact text classifier for classroom experiments."
+  }
+}
