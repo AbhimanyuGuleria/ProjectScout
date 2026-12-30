@@ -1,7 +1,7 @@
 import json
 from functools import lru_cache
-from urllib.parse import urlsplit
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -63,6 +63,15 @@ class Settings(BaseSettings):
     # Development convenience only: logs raw verification/reset tokens. Refused
     # in production and off by default.
     auth_dev_log_tokens: bool = False
+    # Email delivery adapter for verification/password-reset links.
+    email_provider: Literal["noop", "smtp"] = "noop"
+    app_public_url: str = "http://localhost:3000"
+    smtp_host: str | None = Field(default=None, max_length=255)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = Field(default=None, max_length=255)
+    smtp_password: SecretStr | None = None
+    smtp_from_email: str = Field(default="no-reply@projectscout.example", max_length=255)
+    smtp_use_tls: bool = True
     # Number of trusted reverse proxies whose X-Forwarded-For entries may be
     # used to determine the client IP for rate limiting. Keep 0 when the API is
     # directly reachable without a trusted proxy.
@@ -164,6 +173,8 @@ class Settings(BaseSettings):
             raise ValueError("AUTH_DEV_LOG_TOKENS must be disabled in production")
         if self.app_env == "production" and not self.cookie_secure:
             raise ValueError("COOKIE_SECURE must be enabled in production")
+        if self.email_provider == "smtp" and not (self.smtp_host and self.smtp_host.strip()):
+            raise ValueError("SMTP_HOST must be set when EMAIL_PROVIDER=smtp")
         return self
 
     @model_validator(mode="after")
@@ -236,6 +247,7 @@ class Settings(BaseSettings):
         "huggingface_token",
         "openai_api_key",
         "gemini_api_key",
+        "smtp_password",
         mode="before",
     )
     @classmethod
@@ -260,7 +272,9 @@ class Settings(BaseSettings):
             or parsed.query
             or parsed.fragment
         ):
-            raise ValueError("AI base URLs must be http(s) URLs without credentials, query, or fragment")
+            raise ValueError(
+                "AI base URLs must be http(s) URLs without credentials, query, or fragment"
+            )
         return url.rstrip("/")
 
     @field_validator("worker_id", mode="before")

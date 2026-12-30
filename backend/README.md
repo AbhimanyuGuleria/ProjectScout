@@ -1,7 +1,7 @@
 # ProjectScout Backend
 
 FastAPI + SQLAlchemy 2 async + PostgreSQL 16 (`pgvector`) backend for
-ProjectScout. All **11 roadmap phases** are implemented, exposing **30 OpenAPI
+ProjectScout. All **11 roadmap phases** are implemented, exposing **29 OpenAPI
 paths** plus durable background worker handlers and CLI tools.
 
 ## Implemented API Surface
