@@ -23,6 +23,7 @@ from app.services.embeddings import (
     backfill_project_embeddings,
     get_embedding_provider,
 )
+from app.services.enrichment import enrich_projects
 from app.services.jobs import enqueue_job, job_to_dict
 
 
@@ -193,6 +194,36 @@ async def _run_embed(args: argparse.Namespace) -> int:
         await dispose_engine()
 
 
+async def _run_enrich(args: argparse.Namespace) -> int:
+    project_ids: list[UUID] | None = None
+    if args.project:
+        try:
+            project_ids = [UUID(raw) for raw in args.project]
+        except ValueError:
+            print(
+                json.dumps(
+                    _error_payload(
+                        "VALIDATION_ERROR",
+                        "--project values must be valid UUIDs.",
+                    )
+                )
+            )
+            return 1
+    try:
+        session_factory = create_session_factory(get_engine())
+        async with session_factory() as session:
+            summary = await enrich_projects(
+                session,
+                project_ids=project_ids,
+                limit=args.limit,
+                force=args.force,
+            )
+        print(json.dumps(summary.to_dict()))
+        return 0
+    finally:
+        await dispose_engine()
+
+
 async def _run_enqueue(args: argparse.Namespace) -> int:
     try:
         try:
@@ -291,6 +322,19 @@ def _build_parser() -> argparse.ArgumentParser:
     embed_parser.add_argument("--limit", type=int, default=100)
     embed_parser.add_argument("--force", action="store_true")
 
+    enrich_parser = subparsers.add_parser(
+        "enrich",
+        help="Apply deterministic taxonomy tags and heuristic estimates to stored projects.",
+    )
+    enrich_parser.add_argument(
+        "--project",
+        action="append",
+        metavar="UUID",
+        help="Enrich only this project ID (repeatable).",
+    )
+    enrich_parser.add_argument("--limit", type=int, default=100)
+    enrich_parser.add_argument("--force", action="store_true")
+
     enqueue_parser = subparsers.add_parser(
         "enqueue",
         help="Enqueue a durable worker job and print its JSON representation.",
@@ -317,6 +361,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return asyncio.run(_run_search(args))
     if args.command == "embed":
         return asyncio.run(_run_embed(args))
+    if args.command == "enrich":
+        return asyncio.run(_run_enrich(args))
     if args.command == "enqueue":
         return asyncio.run(_run_enqueue(args))
 
