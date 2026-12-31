@@ -57,6 +57,43 @@ class SearchRequest(BaseModel):
         return value
 
 
+class DiscoveryRequest(BaseModel):
+    """Request live searches against external sources for a student query."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: Annotated[str, Field(min_length=2, max_length=300)]
+    limit: Annotated[int, Field(ge=1, le=20)] = 8
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def normalize_query(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("limit", mode="before")
+    @classmethod
+    def reject_boolean_limit(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("limit must be an integer between 1 and 20.")
+        return value
+
+
+class DiscoveryJobRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    source: SourceName
+    job_type: str
+    status: str
+
+
+class DiscoveryResponse(BaseModel):
+    query: str
+    jobs: list[DiscoveryJobRead]
+
+
 class ComponentScoreRead(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -153,6 +190,7 @@ class SearchResultRead(BaseModel):
     final_score: float
     score_contributions: ScoreBreakdownRead
     explanation: str | None
+    match_reasons: list[str] = Field(default_factory=list)
     project: SearchProjectRead
 
 

@@ -175,6 +175,10 @@ class Settings(BaseSettings):
             raise ValueError("COOKIE_SECURE must be enabled in production")
         if self.email_provider == "smtp" and not (self.smtp_host and self.smtp_host.strip()):
             raise ValueError("SMTP_HOST must be set when EMAIL_PROVIDER=smtp")
+        if self.app_env == "production" and self.email_provider != "smtp":
+            raise ValueError(
+                "EMAIL_PROVIDER=smtp and SMTP_HOST must be configured in production"
+            )
         return self
 
     @model_validator(mode="after")

@@ -224,6 +224,104 @@ async def _run_enrich(args: argparse.Namespace) -> int:
         await dispose_engine()
 
 
+_DEFAULT_PREFILL_QUERIES = (
+    "machine learning",
+    "computer vision",
+    "web application",
+    "data science",
+)
+
+
+async def _run_prefill(args: argparse.Namespace) -> int:
+    """Populate the catalog from live sources, then enrich and embed its projects."""
+    settings = get_settings()
+    http = ConnectorHttpClient.from_settings(settings)
+    queries = list(args.query) if args.query else list(_DEFAULT_PREFILL_QUERIES)
+    limit = args.limit
+    ingested_ids: dict[UUID, None] = {}
+    errors: list[dict[str, str]] = []
+    searches: list[dict[str, Any]] = []
+    try:
+        session_factory = create_session_factory(get_engine())
+        async with session_factory() as session:
+
+            async def run_one(source: str, label: str, awaitable: Any) -> None:
+                try:
+                    outcome = await awaitable
+                except (ConnectorError, AppError) as exc:
+                    errors.append({"source": label, "code": exc.code, "message": exc.message})
+                    return
+                searches.append(
+                    {
+                        "source": label,
+                        "query": source,
+                        "count": len(outcome.records),
+                        "from_cache": outcome.from_cache,
+                    }
+                )
+                for record in outcome.records:
+                    ingested_ids[record.project_id] = None
+
+            for query in queries:
+                await run_one(
+                    query,
+                    "github",
+                    connector_service.search_github_repositories(
+                        session, settings, http, query, limit=limit
+                    ),
+                )
+                await run_one(
+                    query,
+                    "arxiv",
+                    connector_service.search_arxiv_papers(
+                        session, settings, http, query, limit=limit
+                    ),
+                )
+                for resource in ("model", "dataset"):
+                    await run_one(
+                        query,
+                        f"huggingface:{resource}",
+                        connector_service.search_huggingface_resources(
+                            session, settings, http, resource, query, limit=limit
+                        ),
+                    )
+
+            project_ids = list(ingested_ids)
+            enrichment: dict[str, Any] | None = None
+            embeddings: dict[str, Any] | None = None
+            if project_ids:
+                summary = await enrich_projects(session, project_ids=project_ids)
+                enrichment = summary.to_dict()
+                try:
+                    provider = get_embedding_provider(settings)
+                    embedded = await backfill_project_embeddings(
+                        session,
+                        settings,
+                        provider,
+                        project_ids=project_ids,
+                        limit=min(500, len(project_ids)),
+                    )
+                    embeddings = embedded.as_dict()
+                except EmbeddingError as exc:
+                    embeddings = {"error": exc.code, "message": exc.message}
+        payload = {
+            "queries": queries,
+            "searches": searches,
+            "projects_found": len(ingested_ids),
+            "project_ids": [str(project_id) for project_id in ingested_ids],
+            "enrichment": enrichment,
+            "embeddings": embeddings,
+            "errors": errors,
+        }
+        print(json.dumps(payload))
+        if errors and not ingested_ids:
+            return 1
+        return 0
+    finally:
+        await http.aclose()
+        await dispose_engine()
+
+
 async def _run_enqueue(args: argparse.Namespace) -> int:
     try:
         try:
@@ -335,6 +433,17 @@ def _build_parser() -> argparse.ArgumentParser:
     enrich_parser.add_argument("--limit", type=int, default=100)
     enrich_parser.add_argument("--force", action="store_true")
 
+    prefill_parser = subparsers.add_parser(
+        "prefill",
+        help="Search GitHub, arXiv, and Hugging Face, then enrich and embed the catalog.",
+    )
+    prefill_parser.add_argument(
+        "--query",
+        action="append",
+        help="Search phrase to run against every source (repeatable).",
+    )
+    prefill_parser.add_argument("--limit", type=int, default=5)
+
     enqueue_parser = subparsers.add_parser(
         "enqueue",
         help="Enqueue a durable worker job and print its JSON representation.",
@@ -363,6 +472,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return asyncio.run(_run_embed(args))
     if args.command == "enrich":
         return asyncio.run(_run_enrich(args))
+    if args.command == "prefill":
+        return asyncio.run(_run_prefill(args))
     if args.command == "enqueue":
         return asyncio.run(_run_enqueue(args))
 

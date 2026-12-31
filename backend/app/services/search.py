@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.models.enums import SourceName
 from app.models.identity import StudentProfile, UserDomain, UserSkill
 from app.models.personalization import SearchQuery, SearchResult
 from app.models.projects import (
@@ -32,6 +34,9 @@ from app.models.taxonomy import (
 )
 from app.schemas.search import (
     ComponentScoreRead,
+    DiscoveryJobRead,
+    DiscoveryRequest,
+    DiscoveryResponse,
     KeywordEvidenceRead,
     ProjectEnrichmentRead,
     RetrievalInfoRead,
@@ -46,6 +51,7 @@ from app.schemas.search import (
     TagRead,
 )
 from app.services.embeddings import get_embedding_provider
+from app.services.jobs import enqueue_job
 from app.services.ranking import (
     KeywordMatch,
     ProfilePreferences,
@@ -354,6 +360,103 @@ def _validated_breakdown(raw: dict[str, Any]) -> ScoreBreakdownRead:
     )
 
 
+_DURATION_PHRASES = {
+    "up_to_1_month": "up to 1 month",
+    "1_to_3_months": "1-3 months",
+    "3_plus_months": "3+ months",
+}
+_HARDWARE_PHRASES = {
+    "none": "no special hardware",
+    "basic": "a regular computer",
+    "gpu": "a GPU",
+    "specialized": "specialized hardware",
+}
+_SOURCE_PHRASES = {
+    SourceName.GITHUB: "GitHub",
+    SourceName.ARXIV: "arXiv",
+    SourceName.HUGGINGFACE: "Hugging Face",
+}
+
+
+def _component_positive(breakdown: ScoreBreakdownRead, key: str) -> bool:
+    component = breakdown.components.get(key)
+    return bool(
+        component is not None
+        and component.status == "scored"
+        and component.score is not None
+        and component.score > 0
+    )
+
+
+def _join_names(names: Sequence[str], *, limit: int = 2) -> str:
+    selected = list(dict.fromkeys(names))[:limit]
+    if len(selected) <= 1:
+        return "".join(selected)
+    return f"{', '.join(selected[:-1])} and {selected[-1]}"
+
+
+def _build_match_reasons(
+    breakdown: ScoreBreakdownRead,
+    bundle: _ProjectBundle,
+    preferences: ProfilePreferences,
+) -> list[str]:
+    """Explain in plain language why a project fits this student and search."""
+    project = bundle.project
+    reasons: list[str] = []
+
+    matched_skills = [tag.name for tag in bundle.technologies if tag.id in preferences.skill_ids]
+    if matched_skills and _component_positive(breakdown, "technology"):
+        reasons.append(f"Uses {_join_names(matched_skills)}, which you already know")
+
+    matched_domains = [
+        tag.name for tag in bundle.domains if tag.id in preferences.interest_domain_ids
+    ]
+    if matched_domains and _component_positive(breakdown, "domain"):
+        reasons.append(f"Related to your interest in {_join_names(matched_domains)}")
+
+    if _component_positive(breakdown, "branch"):
+        branch_domains = [
+            tag.name for tag in bundle.domains if tag.id in preferences.branch_domain_ids
+        ]
+        if branch_domains:
+            reasons.append(f"Fits your branch through {_join_names(branch_domains)}")
+        else:
+            reasons.append("Fits your branch and study area")
+
+    terms = breakdown.keyword.matched_terms
+    if terms and _component_positive(breakdown, "keyword"):
+        reasons.append(f"Mentions {_join_names(list(terms), limit=3)} from your search")
+
+    if _component_positive(breakdown, "difficulty") and preferences.preferred_difficulty:
+        reasons.append(
+            f"Matches your preferred difficulty ({preferences.preferred_difficulty.value})"
+        )
+    if _component_positive(breakdown, "duration") and project.estimated_duration:
+        phrase = _DURATION_PHRASES.get(
+            project.estimated_duration.value, project.estimated_duration.value
+        )
+        reasons.append(f"Fits the time you have ({phrase})")
+    if _component_positive(breakdown, "hardware") and project.hardware_level:
+        if project.hardware_level.value == "none":
+            reasons.append("Can be built without special hardware")
+        else:
+            phrase = _HARDWARE_PHRASES.get(
+                project.hardware_level.value, project.hardware_level.value
+            )
+            reasons.append(f"Works with {phrase}")
+    if _component_positive(breakdown, "project_type") and bundle.categories:
+        reasons.append(f"Matches the project type you prefer ({bundle.categories[0].name})")
+
+    if _component_positive(breakdown, "semantic") and not reasons:
+        reasons.append("Closely related to your search topic")
+    if not reasons and bundle.sources:
+        source_names = [_SOURCE_PHRASES.get(src.source, src.source.value) for src in bundle.sources]
+        reasons.append(f"Available on {_join_names(source_names)}")
+    if not reasons:
+        reasons.append("Matches your search")
+    return reasons[:4]
+
+
 def _retrieval_info(embedding_model: str | None) -> RetrievalInfoRead:
     if embedding_model is not None:
         return RetrievalInfoRead(mode="hybrid", degraded_reason=None)
@@ -362,6 +465,59 @@ def _retrieval_info(embedding_model: str | None) -> RetrievalInfoRead:
 
 def _persisted_filters(filters: SearchFilters) -> dict[str, Any]:
     return filters.model_dump(mode="json")
+
+
+_DISCOVERY_JOB_SPECS: tuple[tuple[SourceName, str, dict[str, Any]], ...] = (
+    (SourceName.GITHUB, "github_search", {}),
+    (SourceName.ARXIV, "arxiv_search", {}),
+    (SourceName.HUGGINGFACE, "huggingface_search", {"resource": "model"}),
+)
+
+
+async def enqueue_discovery(
+    db: AsyncSession,
+    settings: Settings,
+    user_id: UUID,
+    request: DiscoveryRequest,
+) -> DiscoveryResponse:
+    """Queue live connector searches for a query and return the owner-scoped jobs."""
+    if settings.rate_limit_enabled:
+        await consume_rate_limits(
+            db,
+            [
+                user_rate_rule(
+                    scope=_SEARCH_RATE_SCOPE,
+                    user_id=user_id,
+                    limit=settings.search_rate_limit_requests,
+                    window_seconds=settings.search_rate_limit_window_seconds,
+                )
+            ],
+        )
+    now = datetime.now(UTC)
+    digest = hashlib.sha256(request.query.casefold().encode("utf-8")).hexdigest()[:16]
+    bucket = now.strftime("%Y%m%d%H")
+    jobs: list[DiscoveryJobRead] = []
+    for source, job_type, extra in _DISCOVERY_JOB_SPECS:
+        payload: dict[str, Any] = {"query": request.query, "limit": request.limit, **extra}
+        key = f"discover:{source.value}:{digest}:{request.limit}:{bucket}"
+        job, _ = await enqueue_job(
+            db,
+            job_type,
+            payload,
+            idempotency_key=key,
+            priority=10,
+            user_id=user_id,
+            now=now,
+        )
+        jobs.append(
+            DiscoveryJobRead(
+                id=job.id,
+                source=source,
+                job_type=job.job_type,
+                status=job.status.value,
+            )
+        )
+    return DiscoveryResponse(query=request.query, jobs=jobs)
 
 
 async def execute_search(
@@ -452,7 +608,7 @@ async def execute_search(
     await db.flush()
     await db.refresh(search_query)
 
-    persisted: list[tuple[SearchResult, RankedProject, _ProjectBundle]] = []
+    persisted: list[tuple[SearchResult, RankedProject, _ProjectBundle, ScoreBreakdownRead]] = []
     for rank_position, (_, _, _, ranked, bundle) in enumerate(selected, start=1):
         row = SearchResult(
             search_query_id=search_query.id,
@@ -463,18 +619,21 @@ async def execute_search(
             explanation=ranked.explanation,
         )
         db.add(row)
-        persisted.append((row, ranked, bundle))
+        persisted.append(
+            (row, ranked, bundle, _validated_breakdown(ranked.contributions))
+        )
     await db.flush()
     result_rows = [
         SearchResultRead(
             id=row.id,
             rank_position=row.rank_position,
             final_score=ranked.final_score,
-            score_contributions=_validated_breakdown(ranked.contributions),
+            score_contributions=breakdown,
             explanation=ranked.explanation,
+            match_reasons=_build_match_reasons(breakdown, bundle, preferences),
             project=_build_project_read(bundle),
         )
-        for row, ranked, bundle in persisted
+        for row, ranked, bundle, breakdown in persisted
     ]
     await db.commit()
 
@@ -513,19 +672,22 @@ async def get_search(
     ).all()
     project_ids = [row.project_id for row in result_rows]
     bundles = await _load_project_bundles(db, project_ids)
+    preferences = await _load_profile_preferences(db, user_id)
 
     results: list[SearchResultRead] = []
     for row in result_rows:
         bundle = bundles.get(row.project_id)
         if bundle is None:
             continue
+        breakdown = _validated_breakdown(row.score_contributions)
         results.append(
             SearchResultRead(
                 id=row.id,
                 rank_position=row.rank_position,
                 final_score=row.final_score,
-                score_contributions=_validated_breakdown(row.score_contributions),
+                score_contributions=breakdown,
                 explanation=row.explanation,
+                match_reasons=_build_match_reasons(breakdown, bundle, preferences),
                 project=_build_project_read(bundle),
             )
         )

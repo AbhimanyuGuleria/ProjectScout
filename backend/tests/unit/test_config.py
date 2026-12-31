@@ -3,6 +3,11 @@ from pydantic import ValidationError
 
 from tests.conftest import build_test_settings
 
+PRODUCTION_EMAIL = {
+    "email_provider": "smtp",
+    "smtp_host": "smtp.example.test",
+}
+
 
 @pytest.mark.parametrize(
     ("raw_url", "expected"),
@@ -64,6 +69,8 @@ def test_environment_variables_are_loaded(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("DATABASE_URL", "postgres://envuser:envpass@db:5432/envdb")
     monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("EMAIL_PROVIDER", "smtp")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
 
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
 
@@ -90,20 +97,42 @@ def test_idle_ttl_cannot_exceed_absolute_ttl() -> None:
 
 def test_dev_token_logging_is_refused_in_production() -> None:
     with pytest.raises(ValidationError, match="AUTH_DEV_LOG_TOKENS"):
-        build_test_settings(app_env="production", auth_dev_log_tokens=True)
+        build_test_settings(
+            app_env="production", auth_dev_log_tokens=True, **PRODUCTION_EMAIL
+        )
     assert build_test_settings(app_env="test", auth_dev_log_tokens=True).auth_dev_log_tokens is True
 
 
 def test_insecure_cookies_are_refused_in_production() -> None:
     with pytest.raises(ValidationError, match="COOKIE_SECURE"):
-        build_test_settings(app_env="production", cookie_secure=False)
+        build_test_settings(app_env="production", cookie_secure=False, **PRODUCTION_EMAIL)
     assert build_test_settings(app_env="test", cookie_secure=False).cookie_secure is False
     assert (
         build_test_settings(
-            app_env="production", embedding_provider="sentence_transformers"
+            app_env="production",
+            embedding_provider="sentence_transformers",
+            **PRODUCTION_EMAIL,
         ).cookie_secure
         is True
     )
+
+
+def test_email_delivery_must_be_configured_in_production() -> None:
+    with pytest.raises(ValidationError, match="EMAIL_PROVIDER"):
+        build_test_settings(app_env="production")
+    with pytest.raises(ValidationError, match="EMAIL_PROVIDER"):
+        build_test_settings(app_env="production", email_provider="noop")
+    with pytest.raises(ValidationError, match="SMTP_HOST"):
+        build_test_settings(app_env="production", email_provider="smtp")
+    configured = build_test_settings(
+        app_env="production",
+        embedding_provider="sentence_transformers",
+        **PRODUCTION_EMAIL,
+    )
+    assert configured.email_provider == "smtp"
+    assert configured.smtp_host == "smtp.example.test"
+    with pytest.raises(ValidationError, match="SMTP_HOST"):
+        build_test_settings(email_provider="smtp")
 
 
 @pytest.mark.parametrize("hops", [-1, 6])
@@ -251,7 +280,9 @@ def test_retrieval_and_embedding_defaults_and_bounds() -> None:
 
 def test_hashing_embeddings_are_refused_in_production() -> None:
     with pytest.raises(ValidationError, match="EMBEDDING_PROVIDER"):
-        build_test_settings(app_env="production", embedding_provider="hashing")
+        build_test_settings(
+            app_env="production", embedding_provider="hashing", **PRODUCTION_EMAIL
+        )
     assert (
         build_test_settings(app_env="test", embedding_provider="hashing").embedding_provider
         == "hashing"
@@ -259,5 +290,6 @@ def test_hashing_embeddings_are_refused_in_production() -> None:
     production = build_test_settings(
         app_env="production",
         embedding_provider="sentence_transformers",
+        **PRODUCTION_EMAIL,
     )
     assert production.embedding_provider == "sentence_transformers"

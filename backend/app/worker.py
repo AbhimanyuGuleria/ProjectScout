@@ -277,7 +277,58 @@ async def dispatch_job(
             f"Unsupported job type: {job_type}.",
             retryable=False,
         )
-    return outcome.as_dict()
+    result = outcome.as_dict()
+    if job_type in _SEARCH_JOB_TYPES:
+        await _postprocess_discovered_projects(session, settings, result, outcome.records)
+    return result
+
+
+_SEARCH_JOB_TYPES = frozenset({"github_search", "arxiv_search", "huggingface_search"})
+
+
+async def _postprocess_discovered_projects(
+    session: AsyncSession,
+    settings: Settings,
+    result: dict[str, Any],
+    records: tuple[Any, ...],
+) -> None:
+    """Tag, estimate difficulty/time, and embed projects returned by live searches."""
+    project_ids = list(dict.fromkeys(record.project_id for record in records))
+    if not project_ids:
+        return
+    try:
+        enrichment = await enrichment_service.enrich_projects(
+            session, project_ids=project_ids, force=True
+        )
+        result["enrichment"] = {
+            "enriched": enrichment.enriched,
+            "skipped": enrichment.skipped,
+        }
+    except Exception:
+        await session.rollback()
+        logger.exception("worker.discovery_enrichment_failed")
+        result["enrichment"] = {"error": "ENRICHMENT_FAILED"}
+    try:
+        provider = get_embedding_provider(settings)
+        embeddings = await embedding_service.backfill_project_embeddings(
+            session,
+            settings,
+            provider,
+            project_ids=project_ids,
+            limit=len(project_ids),
+        )
+        result["embeddings"] = {"embedded": embeddings.embedded, "skipped": embeddings.skipped}
+    except EmbeddingError as exc:
+        await session.rollback()
+        logger.warning(
+            "worker.discovery_embedding_unavailable",
+            error_code=exc.code,
+        )
+        result["embeddings"] = {"error": exc.code}
+    except Exception:
+        await session.rollback()
+        logger.exception("worker.discovery_embedding_failed")
+        result["embeddings"] = {"error": "EMBEDDING_FAILED"}
 
 
 async def claim_next_job(

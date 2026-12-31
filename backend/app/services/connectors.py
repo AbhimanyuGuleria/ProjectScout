@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from difflib import SequenceMatcher
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import SecretStr
@@ -278,11 +281,143 @@ async def get_or_fetch_parsed[T](
     )
 
 
+_TITLE_NOISE_RE = re.compile(r"[^a-z0-9]+")
+_FUZZY_TITLE_MIN_CHARS = 8
+_FUZZY_TITLE_THRESHOLD = 0.92
+
+
+@dataclass(slots=True)
+class _TitleIndexEntry:
+    project_id: UUID
+    variants: tuple[str, ...]
+    sources: set[SourceName]
+    urls: set[str]
+
+
+def _normalize_url(value: str) -> str:
+    raw = value.strip()
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return raw.casefold().rstrip("/")
+    host = (parsed.hostname or "").casefold()
+    if host.startswith("www."):
+        host = host[4:]
+    path = parsed.path.rstrip("/")
+    if not path:
+        path = "/"
+    return f"{parsed.scheme.casefold()}://{host}{path}"
+
+
+def _title_variants(title: str) -> tuple[str, ...]:
+    normalized = _TITLE_NOISE_RE.sub(" ", title.casefold()).strip()
+    variants = [normalized] if normalized else []
+    if "/" in title:
+        tail = _TITLE_NOISE_RE.sub(" ", title.rsplit("/", 1)[-1].casefold()).strip()
+        if tail and tail not in variants:
+            variants.append(tail)
+    return tuple(variants)
+
+
+async def _load_title_index(db: AsyncSession) -> list[_TitleIndexEntry]:
+    rows = (
+        await db.execute(
+            select(
+                Project.id,
+                Project.title,
+                ProjectSource.source,
+                ProjectSource.source_url,
+            ).outerjoin(ProjectSource, ProjectSource.project_id == Project.id)
+        )
+    ).all()
+    entries: dict[UUID, _TitleIndexEntry] = {}
+    for project_id, title, source, source_url in rows:
+        entry = entries.get(project_id)
+        if entry is None:
+            entry = _TitleIndexEntry(
+                project_id=project_id,
+                variants=_title_variants(title),
+                sources=set(),
+                urls=set(),
+            )
+            entries[project_id] = entry
+        if source is not None:
+            entry.sources.add(source)
+        if source_url:
+            entry.urls.add(_normalize_url(source_url))
+    return list(entries.values())
+
+
+def _titles_match(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
+    for a in left:
+        for b in right:
+            if not a or not b:
+                continue
+            if a == b and len(a) >= 4:
+                return True
+            if min(len(a), len(b)) < _FUZZY_TITLE_MIN_CHARS:
+                continue
+            if SequenceMatcher(None, a, b).ratio() >= _FUZZY_TITLE_THRESHOLD:
+                return True
+    return False
+
+
+def _remember_title(
+    title_index: list[_TitleIndexEntry],
+    *,
+    project_id: UUID,
+    title: str,
+    source: SourceName,
+    source_url: str | None = None,
+) -> None:
+    for entry in title_index:
+        if entry.project_id == project_id:
+            entry.sources.add(source)
+            extra = tuple(v for v in _title_variants(title) if v not in entry.variants)
+            if extra:
+                entry.variants = entry.variants + extra
+            if source_url:
+                entry.urls.add(_normalize_url(source_url))
+            return
+    title_index.append(
+        _TitleIndexEntry(
+            project_id=project_id,
+            variants=_title_variants(title),
+            sources={source},
+            urls={_normalize_url(source_url)} if source_url else set(),
+        )
+    )
+
+
+def _find_existing_project_for_record(
+    record: NormalizedSourceRecord,
+    title_index: list[_TitleIndexEntry],
+) -> UUID | None:
+    """Find an existing project by normalized URL or fuzzy cross-source title."""
+    target_url = _normalize_url(record.source_url)
+    for entry in title_index:
+        if target_url in entry.urls:
+            return entry.project_id
+
+    variants = _title_variants(record.title)
+    if not variants:
+        return None
+    for entry in title_index:
+        # Only attach a source the project does not already have; this keeps
+        # two distinct repositories on the same source from merging via an alias.
+        if record.source in entry.sources:
+            continue
+        if _titles_match(variants, entry.variants):
+            return entry.project_id
+    return None
+
+
 async def _upsert_source_record(
     db: AsyncSession,
     record: NormalizedSourceRecord,
     *,
     retrieved_at: datetime,
+    title_index: list[_TitleIndexEntry] | None = None,
 ) -> IngestedSource:
     lock_key = f"projectscout:{record.source.value}:{record.external_id}"
     await db.execute(
@@ -321,6 +456,41 @@ async def _upsert_source_record(
             created=False,
         )
 
+    index = title_index if title_index is not None else await _load_title_index(db)
+    merge_project_id = _find_existing_project_for_record(record, index)
+    if merge_project_id is not None:
+        project = await db.get(Project, merge_project_id)
+        if project is None:
+            raise RuntimeError("Matched project row disappeared during ingestion.")
+        source_row = ProjectSource(
+            project_id=project.id,
+            source=record.source,
+            external_id=record.external_id,
+            source_url=record.source_url,
+            attribution=dict(record.attribution),
+            raw_payload=dict(record.raw_payload),
+            source_created_at=record.source_created_at,
+            source_updated_at=record.source_updated_at,
+            retrieved_at=retrieved_at,
+        )
+        db.add(source_row)
+        await db.flush()
+        _remember_title(
+            index,
+            project_id=project.id,
+            title=record.title,
+            source=record.source,
+            source_url=record.source_url,
+        )
+        return IngestedSource(
+            project_id=project.id,
+            project_source_id=source_row.id,
+            source=record.source,
+            external_id=record.external_id,
+            source_url=record.source_url,
+            created=False,
+        )
+
     project = Project(**project_values)
     db.add(project)
     await db.flush()
@@ -337,6 +507,13 @@ async def _upsert_source_record(
     )
     db.add(source_row)
     await db.flush()
+    _remember_title(
+        index,
+        project_id=project.id,
+        title=record.title,
+        source=record.source,
+        source_url=record.source_url,
+    )
     return IngestedSource(
         project_id=project.id,
         project_source_id=source_row.id,
@@ -364,9 +541,17 @@ async def ingest_records(
         return []
 
     ingested: list[IngestedSource] = []
+    title_index = await _load_title_index(db)
     try:
         for record in deduplicated.values():
-            ingested.append(await _upsert_source_record(db, record, retrieved_at=retrieval_time))
+            ingested.append(
+                await _upsert_source_record(
+                    db,
+                    record,
+                    retrieved_at=retrieval_time,
+                    title_index=title_index,
+                )
+            )
         await db.commit()
     except Exception:
         await db.rollback()

@@ -34,6 +34,54 @@ def _reject_url_text(value: str, field_name: str) -> str:
     return cleaned
 
 
+class AiStatusRead(BaseModel):
+    available: bool
+    provider: str
+    model: str | None = None
+    message: str
+
+
+class ProjectImprovementContent(BaseModel):
+    """Strictly validated AI project suggestions with zero URL/link fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    overview: Annotated[str, Field(min_length=10, max_length=800)]
+    suggested_features: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=280)]], Field(min_length=1, max_length=6)
+    ]
+    improvements: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=280)]], Field(min_length=1, max_length=6)
+    ]
+    suggested_technologies: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=120)]], Field(min_length=1, max_length=8)
+    ]
+
+    @model_validator(mode="before")
+    @classmethod
+    def block_forbidden_keys(cls, data: Any) -> Any:
+        _reject_url_keys(data)
+        return data
+
+    @field_validator("overview")
+    @classmethod
+    def validate_overview(cls, value: str) -> str:
+        return _reject_url_text(value, "overview")
+
+    @field_validator("suggested_features", "improvements", "suggested_technologies")
+    @classmethod
+    def validate_string_lists(cls, value: list[str]) -> list[str]:
+        return [_reject_url_text(item, "suggestion text") for item in value]
+
+
+class ProjectImprovementRead(BaseModel):
+    project_id: UUID
+    content: ProjectImprovementContent
+    provider: str
+    model: str
+    generated_at: datetime
+
+
 class ProjectDetailRead(BaseModel):
     """Project detail keeping source facts, derived tags, and estimates separate."""
 

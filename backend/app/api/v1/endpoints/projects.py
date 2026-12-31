@@ -1,14 +1,23 @@
-"""Authenticated project detail and view tracking endpoints."""
+"""Authenticated project detail, view tracking, and optional AI suggestion endpoints."""
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, status
 
 from app.api.deps import CsrfAuthDep, CurrentAuthDep, DbSessionDep, SettingsDep
-from app.schemas.projects import ProjectDetailRead, ProjectViewRead
-from app.services.projects import get_project_detail, record_project_view
+from app.schemas.projects import ProjectDetailRead, ProjectImprovementRead, ProjectViewRead
+from app.services.ai import AiProvider, get_ai_provider
+from app.services.projects import get_project_detail, improve_project, record_project_view
 
 router = APIRouter(prefix="/projects", tags=["projects"])
+
+
+def get_ai_provider_dep(settings: SettingsDep) -> AiProvider:
+    return get_ai_provider(settings)
+
+
+AiProviderDep = Annotated[AiProvider, Depends(get_ai_provider_dep)]
 
 
 @router.get(
@@ -37,3 +46,24 @@ async def create_project_view(
     settings: SettingsDep,
 ) -> ProjectViewRead:
     return await record_project_view(db, settings, auth.user.id, project_id)
+
+
+@router.post(
+    "/{project_id}/improve",
+    response_model=ProjectImprovementRead,
+    summary="Suggest grounded features, improvements, and technologies for a project",
+)
+async def improve_project_endpoint(
+    project_id: UUID,
+    auth: CsrfAuthDep,
+    db: DbSessionDep,
+    settings: SettingsDep,
+    provider: AiProviderDep,
+) -> ProjectImprovementRead:
+    return await improve_project(
+        db,
+        settings,
+        auth.user.id,
+        project_id,
+        provider=provider,
+    )

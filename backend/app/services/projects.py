@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, select
@@ -14,14 +16,27 @@ from app.models.personalization import ProjectView, SavedProject
 from app.models.projects import Project
 from app.schemas.projects import (
     ProjectDetailRead,
+    ProjectImprovementRead,
     ProjectViewRead,
     SavedProjectRead,
     SavedProjectsResponse,
+)
+from app.services.ai import (
+    AiError,
+    AiProvider,
+    build_project_improvement_prompts,
+    get_ai_provider,
+    validate_project_improvement,
 )
 from app.services.rate_limit import consume_rate_limits, user_rate_rule
 from app.services.search import _build_project_read, _load_project_bundles
 
 _PROJECT_VIEW_RATE_SCOPE = "project_view"
+_PROJECT_IMPROVE_RATE_SCOPE = "project_improve"
+_AI_IMPROVE_DISABLED_MESSAGE = (
+    "AI suggestions are not switched on for this server yet. "
+    "Everything else still works without them."
+)
 
 
 async def _require_project(db: AsyncSession, project_id: UUID) -> Project:
@@ -67,6 +82,93 @@ async def get_project_detail(
         view_count=view_count,
         last_viewed_at=last_viewed_at,
         evidence_ids=evidence_ids,
+    )
+
+
+def _improvement_grounding_context(bundle: Any) -> dict[str, Any]:
+    project = bundle.project
+    return {
+        "project": {
+            "title": project.title,
+            "summary": project.summary,
+            "description": project.description,
+            "primary_language": project.primary_language,
+            "license": project.license,
+            "stars_count": project.stars_count,
+            "forks_count": project.forks_count,
+            "technologies": [tag.name for tag in bundle.technologies],
+            "domains": [tag.name for tag in bundle.domains],
+            "categories": [tag.name for tag in bundle.categories],
+            "estimated_difficulty": project.difficulty_level.value
+            if project.difficulty_level is not None
+            else None,
+            "estimated_duration": project.estimated_duration.value
+            if project.estimated_duration is not None
+            else None,
+            "hardware_level": project.hardware_level.value
+            if project.hardware_level is not None
+            else None,
+            "listed_on": sorted({source.source.value for source in bundle.sources}),
+        }
+    }
+
+
+async def improve_project(
+    db: AsyncSession,
+    settings: Settings,
+    user_id: UUID,
+    project_id: UUID,
+    *,
+    provider: AiProvider | None = None,
+) -> ProjectImprovementRead:
+    """Suggest grounded features, improvements, and technologies for a stored project."""
+    bundles = await _load_project_bundles(db, [project_id])
+    bundle = bundles.get(project_id)
+    if bundle is None:
+        raise AppError(code="NOT_FOUND", message="Project not found.", status_code=404)
+
+    ai_provider = provider if provider is not None else get_ai_provider(settings)
+    if ai_provider.name == "disabled":
+        raise AppError(
+            code="AI_DISABLED",
+            message=_AI_IMPROVE_DISABLED_MESSAGE,
+            status_code=503,
+        )
+    if settings.rate_limit_enabled:
+        await consume_rate_limits(
+            db,
+            [
+                user_rate_rule(
+                    scope=_PROJECT_IMPROVE_RATE_SCOPE,
+                    user_id=user_id,
+                    limit=settings.summary_rate_limit_requests,
+                    window_seconds=settings.summary_rate_limit_window_seconds,
+                )
+            ],
+        )
+
+    system_prompt, user_prompt = build_project_improvement_prompts(
+        project_context=_improvement_grounding_context(bundle),
+        max_context_chars=settings.ai_max_context_chars,
+    )
+    try:
+        output = await ai_provider.generate_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
+        validated = validate_project_improvement(output)
+    except AiError as exc:
+        raise AppError(
+            code=exc.code,
+            message=exc.message,
+            status_code=exc.status_code,
+        ) from exc
+    return ProjectImprovementRead(
+        project_id=project_id,
+        content=validated.content,
+        provider=validated.provider,
+        model=validated.model,
+        generated_at=datetime.now(UTC),
     )
 
 

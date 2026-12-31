@@ -5,10 +5,30 @@ from uuid import UUID
 from fastapi import APIRouter
 
 from app.api.deps import CsrfAuthDep, CurrentAuthDep, DbSessionDep, SettingsDep
-from app.schemas.search import SearchRequest, SearchResponse
-from app.services.search import execute_search, get_search
+from app.schemas.search import (
+    DiscoveryRequest,
+    DiscoveryResponse,
+    SearchRequest,
+    SearchResponse,
+)
+from app.services.search import enqueue_discovery, execute_search, get_search
 
 router = APIRouter(prefix="/search", tags=["search"])
+
+
+@router.post(
+    "/discover",
+    response_model=DiscoveryResponse,
+    status_code=202,
+    summary="Queue live source searches before running ranked retrieval",
+)
+async def start_discovery(
+    payload: DiscoveryRequest,
+    auth: CsrfAuthDep,
+    db: DbSessionDep,
+    settings: SettingsDep,
+) -> DiscoveryResponse:
+    return await enqueue_discovery(db, settings, auth.user.id, payload)
 
 
 @router.post(

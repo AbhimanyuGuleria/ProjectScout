@@ -34,6 +34,10 @@ dev = [
 localdb = [
   "pgserver>=0.1.4,<0.2; python_version < '3.13'",
 ]
+# Local semantic embeddings runtime (downloads BAAI/bge-small-en-v1.5 on first use).
+embeddings = [
+  "sentence-transformers>=3,<6",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
