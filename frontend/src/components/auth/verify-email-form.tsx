@@ -48,7 +48,7 @@ export function VerifyEmailForm() {
       toast({
         tone: "success",
         title: "Email verified",
-        description: "The verification is now recorded on your account.",
+        description: "Your email address is now confirmed on your account.",
       });
       if (status === "authenticated") {
         await refresh();
@@ -56,7 +56,7 @@ export function VerifyEmailForm() {
     } catch (caught) {
       if (isApiError(caught) && caught.code === "INVALID_TOKEN") {
         setErrors({
-          form: "This verification token is invalid or has expired. Tokens work once.",
+          form: "This verification link is invalid, expired, or already used. You can still sign in — verifying is optional — or use a newer link from your email.",
         });
       } else if (isApiError(caught) && caught.status === 403) {
         setErrors({ form: caught.message });
@@ -82,8 +82,8 @@ export function VerifyEmailForm() {
           You&apos;re verified
         </h1>
         <p className="mt-3 text-sm leading-6.5 text-slate-300">
-          Verified on {formatDateTime(verifiedAt)}. This is now recorded on your
-          ProjectScout account.
+          Confirmed on {formatDateTime(verifiedAt)}. Your email address is now
+          verified on your ProjectScout account.
         </p>
         <div className="mt-6 flex flex-col gap-2.5">
           {status === "authenticated" ? (
@@ -112,7 +112,7 @@ export function VerifyEmailForm() {
               className: "w-full",
             })}
           >
-            Verify another token
+            Verify another link or token
           </button>
         </div>
       </div>
@@ -124,7 +124,7 @@ export function VerifyEmailForm() {
       <AuthHeading
         kicker="Email verification"
         title="Confirm your email address"
-        description="Paste the single-use verification token from your message. Verification is optional for signing in and can be completed anytime."
+        description="Open the link in your verification email, or paste the code from the email below. Verifying is optional for signing in and can be done anytime."
       />
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
         {errors.form ? <FormAlert message={errors.form} /> : null}
@@ -139,10 +139,10 @@ export function VerifyEmailForm() {
             }
           }}
           autoComplete="off"
-          placeholder="Paste your verification token"
+          placeholder="Paste your verification code here"
           icon={<KeyRound aria-hidden="true" className="size-3.5" />}
           error={errors.token}
-          hint="The token is 20–512 characters long and works only once."
+          hint="Paste the code from your email. It works only once and expires after 24 hours."
           disabled={submitting}
           autoCapitalize="none"
           spellCheck={false}

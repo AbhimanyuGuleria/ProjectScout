@@ -9,16 +9,16 @@ const COPYRIGHT_YEAR = new Date().getFullYear();
 
 const ASIDE_POINTS = [
   {
-    title: "Profile, grounded in your reality",
-    body: "Branch, skills, interests, and constraints become the reference for every future match.",
+    title: "A profile that fits your real life",
+    body: "Your branch, skills, interests, and time become the starting point for every match.",
   },
   {
-    title: "Sessions built for security",
-    body: "HttpOnly session cookies, CSRF-protected mutations, and hashed single-use tokens.",
+    title: "Your account stays protected",
+    body: "We use secure sign-in sessions and single-use links that expire after use.",
   },
   {
     title: "No invented data, ever",
-    body: "Source facts, deterministic scores, and AI guidance stay visibly separate.",
+    body: "Real source details, match reasons, and AI ideas are always shown separately.",
   },
 ];
 
@@ -112,8 +112,8 @@ export function AuthShell({ children }: { children: ReactNode }) {
         </main>
 
         <footer className="flex flex-col gap-1.5 text-[11px] leading-5 text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-          <span>© {COPYRIGHT_YEAR} ProjectScout · Phase 3 workspace</span>
-          <span className="font-mono">Protected by HttpOnly session + CSRF tokens</span>
+          <span>© {COPYRIGHT_YEAR} ProjectScout</span>
+          <span>Secure sign-in for your workspace</span>
         </footer>
       </div>
 
@@ -132,24 +132,21 @@ export function AuthShell({ children }: { children: ReactNode }) {
         />
 
         <div className="relative flex items-center gap-2">
-          <span className="inline-flex items-center gap-2 rounded-full border border-signal-300/20 bg-signal-300/[0.06] px-3 py-1.5 font-mono text-[10px] tracking-[0.16em] text-signal-200 uppercase">
+          <span className="inline-flex items-center gap-2 rounded-full border border-signal-300/20 bg-signal-300/[0.06] px-3 py-1.5 text-[10px] font-medium tracking-[0.12em] text-signal-200 uppercase">
             <ShieldCheck aria-hidden="true" className="size-3.5" />
-            Workspace access
-          </span>
-          <span className="font-mono text-[10px] tracking-[0.16em] text-slate-500 uppercase">
-            Phase 3 · Live
+            Your workspace
           </span>
         </div>
 
         <div className="relative">
           <AsideOrbit />
           <h2 className="balance mt-4 text-[2rem] leading-[1.12] font-semibold tracking-[-0.035em] text-white xl:text-[2.35rem]">
-            A workspace that starts with{" "}
-            <span className="text-gradient">your academic compass.</span>
+            A workspace built around{" "}
+            <span className="text-gradient">your goals.</span>
           </h2>
           <p className="pretty mt-4 max-w-md text-sm leading-6.5 text-slate-400">
-            Your profile is the reference point for every verified match,
-            comparison, and roadmap that follows. Set it once, refine it anytime.
+            Your profile is the starting point for every project match,
+            comparison, and learning plan. Set it once, update it anytime.
           </p>
         </div>
 

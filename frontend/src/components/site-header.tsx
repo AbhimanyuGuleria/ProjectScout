@@ -11,10 +11,9 @@ import { Skeleton } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 const NAV_LINKS = [
-  { href: "/#taxonomy", label: "Taxonomy" },
-  { href: "/#principles", label: "Principles" },
-  { href: "/#journey", label: "Journey" },
-  { href: "/#status", label: "System status" },
+  { href: "/#taxonomy", label: "Branches & topics" },
+  { href: "/#principles", label: "Why ProjectScout" },
+  { href: "/#journey", label: "How it works" },
 ];
 
 export function SiteHeader() {

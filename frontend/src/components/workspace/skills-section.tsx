@@ -68,7 +68,7 @@ export function SkillsSection({
         id: selection.skill_id,
         slug: "",
         name: "Unavailable skill",
-        description: "This skill is no longer in the canonical catalogue.",
+        description: "This skill is no longer in the current skills list.",
       };
     return { selection, term };
   });
@@ -105,8 +105,8 @@ export function SkillsSection({
                 Your selected skills
               </p>
               <p className="mt-0.5 text-xs text-slate-500">
-                Proficiency is self-reported and used later as a transparent
-                fit signal.
+                Pick your own level for each skill. We use it to find projects
+                that are a good fit for you.
               </p>
             </div>
             <span
@@ -131,8 +131,8 @@ export function SkillsSection({
                   No skills selected yet
                 </p>
                 <p className="mt-0.5 text-xs leading-5 text-slate-500">
-                  Search the catalogue below and click a skill to add it. New
-                  skills start at intermediate proficiency; adjust as needed.
+                  Search the list below and click a skill to add it. New skills
+                  start at intermediate level; adjust as needed.
                 </p>
               </div>
             </div>
@@ -182,16 +182,16 @@ export function SkillsSection({
           )}
         </div>
 
-        {/* Catalogue */}
+        {/* Skills list */}
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[13px] font-semibold text-white">
-              Skill catalogue
+              All skills
             </p>
-            <span className="font-mono text-[10px] text-slate-500">
+            <span className="text-[10px] text-slate-500">
               {normalizedQuery
                 ? `${filtered.length} of ${catalog.length} match`
-                : `${catalog.length} canonical skills`}
+                : `${catalog.length} skills available`}
             </span>
           </div>
 
@@ -236,7 +236,7 @@ export function SkillsSection({
               </p>
               <p className="mt-1 text-xs leading-5 text-slate-500">
                 Try a broader term, or clear the search to browse all{" "}
-                {catalog.length} canonical skills.
+                {catalog.length} skills.
               </p>
               <button
                 type="button"
@@ -314,10 +314,9 @@ export function SkillsSection({
           )}
 
           <p className="mt-3 text-[11px] leading-5 text-slate-500">
-            Click an added skill again to remove it. Proficiency levels:{" "}
+            Click an added skill again to remove it. Levels:{" "}
             {PROFICIENCY_OPTIONS.map((option) => option.label).join(" · ")}.
-            Saved skills appear on your overview in the catalogue&apos;s
-            canonical order.
+            Saved skills appear on your overview in the same order as this list.
           </p>
         </div>
       </div>

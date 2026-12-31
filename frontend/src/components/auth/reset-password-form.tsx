@@ -125,7 +125,7 @@ export function ResetPasswordForm() {
       <AuthHeading
         kicker="Choose a new password"
         title="Set your new password"
-        description="Paste your single-use reset token and choose a strong password. Every existing session will be revoked."
+        description="Open the link in your reset email, or paste the code from the email below, then choose a strong password. All other devices will be signed out."
       />
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
         {errors.form ? <FormAlert message={errors.form} /> : null}
@@ -141,10 +141,10 @@ export function ResetPasswordForm() {
             }
           }}
           autoComplete="off"
-          placeholder="Paste your reset token"
+          placeholder="Paste your reset code here"
           icon={<KeyRound aria-hidden="true" className="size-3.5" />}
           error={errors.token}
-          hint="The token is 20–512 characters long and works only once."
+          hint="Paste the code from your reset email. It works only once and expires after one hour."
           disabled={submitting}
           autoCapitalize="none"
           spellCheck={false}
@@ -204,7 +204,7 @@ export function ResetPasswordForm() {
 
       <div className="mt-7 flex flex-col items-center gap-2 text-center text-sm text-slate-400">
         <p>
-          Need a fresh token?{" "}
+          Need a new link?{" "}
           <Link
             href="/forgot-password"
             className="font-medium text-signal-300 transition hover:text-signal-100"

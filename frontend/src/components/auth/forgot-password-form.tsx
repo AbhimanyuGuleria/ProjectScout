@@ -56,24 +56,31 @@ export function ForgotPasswordForm() {
         <span className="grid size-12 place-items-center rounded-2xl border border-mint-400/30 bg-mint-400/10 text-mint-300">
           <CircleCheck aria-hidden="true" className="size-6" />
         </span>
-        <p className="eyebrow mt-6 text-mint-300">Request accepted</p>
+        <p className="eyebrow mt-6 text-mint-300">Check your email</p>
         <h1 className="mt-2.5 text-2xl font-semibold tracking-[-0.03em] text-white">
           Reset request received
         </h1>
         <p className="mt-3 text-sm leading-6.5 text-slate-300">
           {acceptedMessage}
         </p>
-        <p className="mt-4 rounded-xl border border-white/[0.08] bg-ink-950/45 p-3.5 text-xs leading-5 text-slate-400">
-          Reset instructions are only delivered when an email provider is
-          configured for this deployment. Links expire after one hour and can
-          be used once.
-        </p>
+        <div className="mt-4 rounded-xl border border-white/[0.08] bg-ink-950/45 p-3.5 text-xs leading-5 text-slate-400">
+          <p>
+            <span className="font-medium text-slate-200">What to do next:</span>{" "}
+            check your inbox for a password reset link. It expires after one
+            hour and works once.
+          </p>
+          <p className="mt-2">
+            Didn&apos;t get it? Check your spam folder, or wait a moment and
+            send the request again. On a local development setup, the reset
+            token is printed in the server log instead of being emailed.
+          </p>
+        </div>
         <div className="mt-6 flex flex-col gap-2.5">
           <Link
             href="/reset-password"
             className={buttonClasses({ size: "lg", className: "w-full" })}
           >
-            Enter a reset token
+            I have a reset link or token
             <ArrowRight aria-hidden="true" className="size-4" />
           </Link>
           <Link
@@ -95,8 +102,8 @@ export function ForgotPasswordForm() {
     <div className="animate-fade-up">
       <AuthHeading
         kicker="Account recovery"
-        title="Reset your password"
-        description="Tell us where to send reset instructions. For privacy, the response is always the same whether or not an account exists."
+        title="Forgot your password?"
+        description="Enter your email and we'll send you a link to choose a new password. For your privacy, we show the same message whether or not an account exists."
       />
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
         {formError ? <FormAlert message={formError} /> : null}
@@ -123,10 +130,10 @@ export function ForgotPasswordForm() {
           type="submit"
           size="lg"
           loading={submitting}
-          loadingLabel="Sending request…"
+          loadingLabel="Sending…"
           className="w-full"
         >
-          Request reset instructions
+          Send reset link
           <ArrowRight aria-hidden="true" className="size-4" />
         </Button>
       </form>

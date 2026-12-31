@@ -6,12 +6,11 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowUpRight,
+  Bookmark,
   CircleCheck,
   Clock,
   Code,
   Compass,
-  Database,
-  Gauge,
   GraduationCap,
   Layers,
   LockKeyhole,
@@ -67,54 +66,30 @@ const PROFICIENCY_DOTS: Record<SkillProficiency, string> = {
   advanced: "bg-mint-400",
 };
 
-const LIVE_PHASES = [
+const NEXT_LINKS = [
   {
-    phase: "Phase 3",
-    status: "Live now",
-    live: true,
-    title: "Profile workspace",
-    body: "Build and refine the academic compass every ranked match depends on.",
-    icon: Compass,
-  },
-  {
-    phase: "Phase 4",
-    status: "Live now",
-    live: true,
-    title: "Verified sources",
-    body: "GitHub, arXiv, and Hugging Face connectors store real projects with provenance and retrieved_at.",
-    icon: Database,
-  },
-  {
-    phase: "Phase 5",
-    status: "Live now",
-    live: true,
-    title: "Ranked search",
-    body: "Hybrid pgvector + full-text retrieval with a deterministic ten-component ranker and score breakdowns.",
+    href: "/workspace/search",
+    label: "Find projects",
+    body: "Describe what you want and search live sources.",
     icon: Telescope,
   },
   {
-    phase: "Phase 6",
-    status: "Live now",
-    live: true,
-    title: "Compare & save",
-    body: "Project detail pages, saved projects, deterministic comparison matrices, and optional grounded AI summaries.",
+    href: "/workspace/saved",
+    label: "Saved projects",
+    body: "Revisit the projects you bookmarked.",
+    icon: Bookmark,
+  },
+  {
+    href: "/workspace/comparisons",
+    label: "Compare projects",
+    body: "See two to four projects side by side.",
     icon: Layers,
   },
   {
-    phase: "Phase 7",
-    status: "Live now",
-    live: true,
-    title: "Evidence roadmaps",
-    body: "Deterministic gap analysis and ordered heuristic learning roadmaps citing stored evidence only.",
+    href: "/workspace/roadmaps",
+    label: "What to learn",
+    body: "See what you need to learn and follow a learning plan.",
     icon: Route,
-  },
-  {
-    phase: "Phase 8",
-    status: "Live now",
-    live: true,
-    title: "Dashboard & planning hub",
-    body: "Live workspace counts, recent searches, and recently viewed projects connected across every screen.",
-    icon: Sparkles,
   },
 ] as const;
 
@@ -130,12 +105,12 @@ function labelOrFallback(
     return resolved;
   }
   if (taxonomyStatus === "ready") {
-    return "Not in current taxonomy";
+    return "Not in the current list";
   }
   if (taxonomyStatus === "error") {
     return "Name unavailable";
   }
-  return "Resolving…";
+  return "Loading…";
 }
 
 function OverviewSkeleton() {
@@ -189,11 +164,11 @@ function NextStepCard({ item }: { item: CompletenessItem | null }) {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[13px] font-medium text-mint-100">
-            All 11 signals are saved
+            Your profile is complete
           </span>
           <span className="mt-1 block text-xs leading-5 text-slate-400">
-            Your profile is fully calibrated. Ranked project search can use
-            every signal now.
+            Project search can use everything in your profile to find better
+            matches. You can update any detail anytime.
           </span>
         </span>
         <ArrowRight
@@ -340,10 +315,10 @@ export function WorkspaceOverview() {
 
   const heading =
     completeness.completed === completeness.total
-      ? "Your compass is fully calibrated."
+      ? "Your profile is complete."
       : completeness.completed === 0
-        ? "Let's calibrate your compass."
-        : "Your compass is taking shape.";
+        ? "Let's set up your profile."
+        : "Your profile is taking shape.";
 
   return (
     <div className="space-y-6">
@@ -354,11 +329,11 @@ export function WorkspaceOverview() {
             Workspace · Signed in as {localPart}
           </p>
           <h1 className="balance mt-3 text-3xl font-semibold tracking-[-0.035em] text-white sm:text-[2.15rem]">
-            Your academic compass
+            Your profile at a glance
           </h1>
           <p className="pretty mt-2 max-w-2xl text-sm leading-6 text-slate-400">
-            Everything ProjectScout knows about your goals, skills, and
-            constraints — and how those signals feed ranked project search.
+            Everything ProjectScout knows about your course, skills, and goals
+            — and how it shapes the projects we suggest.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
@@ -387,12 +362,12 @@ export function WorkspaceOverview() {
               className="mt-0.5 size-4 shrink-0 text-ember-300"
             />
             <p className="text-[13px] leading-5 text-ember-100/90">
-              The taxonomy service could not be reached, so some saved names
-              cannot be resolved right now. {taxonomy.error}
+              We couldn&apos;t load the list of branches and topics, so some
+              saved names can&apos;t be shown right now.
             </p>
           </div>
           <Button variant="secondary" size="sm" onClick={taxonomy.retry}>
-            Retry taxonomy
+            Try again
           </Button>
         </div>
       ) : null}
@@ -430,14 +405,14 @@ export function WorkspaceOverview() {
                   size="lg"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="eyebrow text-signal-300">Profile depth</p>
+                  <p className="eyebrow text-signal-300">Profile completeness</p>
                   <h2 className="balance mt-2 text-2xl font-semibold tracking-[-0.03em] text-white">
                     {heading}
                   </h2>
                   <p className="pretty mt-2 text-sm leading-6 text-slate-400">
                     {completeness.completed} of {completeness.total} profile
-                    signals are saved. Each one makes ranked search results
-                    more precise and easier to explain.
+                    details are saved. More details help us find projects that
+                    fit you better.
                   </p>
                   <div className="mt-4">
                     <NextStepCard item={completeness.nextItem} />
@@ -451,12 +426,12 @@ export function WorkspaceOverview() {
                       })}
                     >
                       {completeness.nextItem
-                        ? "Continue in profile builder"
+                        ? "Continue your profile"
                         : "Review your profile"}
                       <ArrowRight aria-hidden="true" className="size-3.5" />
                     </Link>
-                    <span className="font-mono text-[10px] tracking-[0.1em] text-slate-600 uppercase">
-                      Completeness reflects saved data
+                    <span className="text-[11px] text-slate-600">
+                      Based on your saved details
                     </span>
                   </div>
                 </div>
@@ -546,7 +521,7 @@ export function WorkspaceOverview() {
                 <div className="glass-inset rounded-xl px-3.5 py-3">
                   <dt className="flex items-center gap-2 text-[11px] text-slate-500">
                     <LockKeyhole aria-hidden="true" className="size-3.5 shrink-0" />
-                    Idle session expires
+                    Stays signed in until
                   </dt>
                   <dd className="mt-1 flex items-center justify-between gap-3 pl-[22px]">
                     <span className="min-w-0 truncate text-[13px] font-medium text-slate-100">
@@ -563,10 +538,9 @@ export function WorkspaceOverview() {
               </dl>
 
               <p className="mt-4 text-[11px] leading-5 text-slate-500">
-                Sessions slide while you stay active and stop at{" "}
-                {formatDateTime(sessionInfo.absolute_expires_at)}. The session
-                cookie is HttpOnly; every change requires the CSRF companion
-                token.
+                You&apos;ll stay signed in while you&apos;re active, up to{" "}
+                {formatDateTime(sessionInfo.absolute_expires_at)}. After that,
+                sign in again to continue.
               </p>
             </section>
           </div>
@@ -658,8 +632,8 @@ export function WorkspaceOverview() {
                     No learning goals written yet
                   </p>
                   <p className="mt-1.5 text-[13px] leading-6 text-slate-400">
-                    Describe what you want to learn or build. Ranked search
-                    uses this as one signal among many.
+                    Describe what you want to learn or build. Project search
+                    uses this to suggest better matches.
                   </p>
                 </div>
               )}
@@ -761,7 +735,7 @@ export function WorkspaceOverview() {
                   </span>
                   <div>
                     <h2 className="text-sm font-semibold text-white">
-                      Interest domains
+                      Topics you like
                     </h2>
                     <p className="font-mono text-[10px] tracking-[0.12em] text-slate-500 uppercase">
                       What pulls your curiosity
@@ -777,14 +751,14 @@ export function WorkspaceOverview() {
                 <EmptyPanel
                   className="mt-5 flex-1"
                   icon={<Compass aria-hidden="true" className="size-5" />}
-                  title="No domains selected yet"
-                  description="Pick the fields that genuinely interest you. Branch-related suggestions are highlighted in the builder."
+                  title="No topics selected yet"
+                  description="Pick the areas that genuinely interest you. Suggestions for your branch are highlighted in your profile."
                   action={
                     <Link
                       href="/workspace/profile#section-domains"
                       className={buttonClasses({ variant: "soft", size: "sm" })}
                     >
-                      Choose domains
+                      Choose topics
                       <ArrowRight aria-hidden="true" className="size-3.5" />
                     </Link>
                   }
@@ -810,96 +784,53 @@ export function WorkspaceOverview() {
                 href="/workspace/profile#section-domains"
                 className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-signal-300 transition hover:text-signal-100"
               >
-                Manage domains
+                Manage topics
                 <ArrowRight aria-hidden="true" className="size-3.5" />
               </Link>
             </section>
           </div>
 
-          {/* Row 4: delivery horizon */}
+          {/* Row 4: shortcuts */}
           <section className="glass-panel relative overflow-hidden rounded-3xl p-6">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -right-20 -bottom-24 size-72 rounded-full bg-orbit-500/[0.09] blur-3xl"
             />
-            <div className="relative flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-              <div>
-                <p className="eyebrow text-signal-300">Delivery horizon</p>
-                <h2 className="mt-2 text-xl font-semibold tracking-[-0.025em] text-white">
-                  What is live across ProjectScout
-                </h2>
-              </div>
-              <p className="max-w-md text-[13px] leading-5 text-slate-400">
-                All core workspace phases are live and backed by PostgreSQL +
-                pgvector, with no simulated or placeholder results.
-              </p>
+            <div className="relative">
+              <p className="eyebrow text-signal-300">Keep going</p>
+              <h2 className="mt-2 text-xl font-semibold tracking-[-0.025em] text-white">
+                Where would you like to go next?
+              </h2>
             </div>
-
-            <ol className="relative mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {LIVE_PHASES.map((item) => {
+            <ul className="relative mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {NEXT_LINKS.map((item) => {
                 const Icon = item.icon;
                 return (
-                  <li
-                    key={item.phase}
-                    className={cn(
-                      "relative rounded-2xl border p-4",
-                      item.live
-                        ? "border-signal-300/25 bg-gradient-to-br from-signal-300/[0.09] via-white/[0.02] to-transparent"
-                        : "glass-inset",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={cn(
-                          "grid size-8 place-items-center rounded-xl border",
-                          item.live
-                            ? "border-signal-300/30 bg-signal-300/15 text-signal-100"
-                            : "border-white/10 bg-white/[0.03] text-slate-500",
-                        )}
-                      >
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      className="glass-inset group flex h-full items-start gap-3 rounded-2xl p-4 transition-all duration-200 hover:border-signal-300/35 hover:bg-signal-300/[0.05]"
+                    >
+                      <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl border border-signal-300/25 bg-signal-300/[0.08] text-signal-200">
                         <Icon aria-hidden="true" className="size-4" />
                       </span>
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[9px] font-medium tracking-[0.1em] uppercase",
-                          item.live
-                            ? "border-mint-400/30 bg-mint-400/10 text-mint-300"
-                            : "border-white/10 bg-white/[0.03] text-slate-500",
-                        )}
-                      >
-                        {item.live ? (
-                          <span className="relative flex size-1.5">
-                            <span className="absolute inline-flex size-full animate-ping rounded-full bg-mint-400 opacity-70" />
-                            <span className="relative inline-flex size-1.5 rounded-full bg-mint-400" />
-                          </span>
-                        ) : null}
-                        {item.status}
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13px] font-medium text-white">
+                          {item.label}
+                        </span>
+                        <span className="mt-1 block text-xs leading-5 text-slate-400">
+                          {item.body}
+                        </span>
                       </span>
-                    </div>
-                    <p className="mt-3.5 font-mono text-[10px] tracking-[0.14em] text-slate-500 uppercase">
-                      {item.phase}
-                    </p>
-                    <h3
-                      className={cn(
-                        "mt-1 text-sm font-semibold",
-                        item.live ? "text-white" : "text-slate-300",
-                      )}
-                    >
-                      {item.title}
-                    </h3>
-                    <p className="mt-1.5 text-xs leading-5 text-slate-500">
-                      {item.body}
-                    </p>
+                      <ArrowUpRight
+                        aria-hidden="true"
+                        className="mt-1 size-3.5 shrink-0 text-slate-500 transition group-hover:text-signal-200"
+                      />
+                    </Link>
                   </li>
                 );
               })}
-            </ol>
-
-            <p className="relative mt-4 flex items-center gap-2 text-[11px] text-slate-500">
-              <Gauge aria-hidden="true" className="size-3.5 text-slate-500" />
-              All 11 ProjectScout phases are implemented and verified locally.
-              Nothing on this page is simulated or placeholder data.
-            </p>
+            </ul>
           </section>
         </>
       )}

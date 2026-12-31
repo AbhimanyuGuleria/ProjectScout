@@ -225,7 +225,70 @@ export interface SearchResult {
   final_score: number;
   score_contributions: ScoreBreakdown;
   explanation: string | null;
+  match_reasons: string[];
   project: SearchProject;
+}
+
+export interface DiscoveryRequest {
+  query: string;
+  limit?: number;
+}
+
+export interface DiscoveryJobRead {
+  id: string;
+  source: SourceName;
+  job_type: string;
+  status: string;
+}
+
+export interface DiscoveryResponse {
+  query: string;
+  jobs: DiscoveryJobRead[];
+}
+
+export type JobStatus = "queued" | "running" | "succeeded" | "failed";
+
+export interface JobRead {
+  id: string;
+  job_type: string;
+  status: JobStatus;
+  payload: Record<string, unknown> | null;
+  priority: number;
+  attempts: number;
+  max_attempts: number;
+  idempotency_key: string | null;
+  run_at: string | null;
+  locked_at: string | null;
+  locked_by: string | null;
+  lease_expires_at: string | null;
+  result: Record<string, unknown> | null;
+  error_code: string | null;
+  error_message: string | null;
+  finished_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiStatus {
+  available: boolean;
+  provider: string;
+  model: string | null;
+  message: string;
+}
+
+export interface ProjectImprovementContent {
+  overview: string;
+  suggested_features: string[];
+  improvements: string[];
+  suggested_technologies: string[];
+}
+
+export interface ProjectImprovement {
+  project_id: string;
+  content: ProjectImprovementContent;
+  provider: string;
+  model: string;
+  generated_at: string;
 }
 
 export interface RetrievalInfo {

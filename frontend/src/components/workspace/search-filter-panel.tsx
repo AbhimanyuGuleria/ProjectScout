@@ -36,7 +36,6 @@ import { cn } from "@/lib/utils";
 interface SearchFilterPanelProps {
   taxonomy: TaxonomyResponse | null;
   taxonomyStatus: TaxonomyState["status"];
-  taxonomyError: string | null;
   onRetryTaxonomy: () => void;
   draft: SearchFilterDraft;
   onChange: (next: SearchFilterDraft) => void;
@@ -208,7 +207,7 @@ function FilterMultiSelect({
 
           {options.length === 0 ? (
             <p className="px-1 py-3 text-xs leading-5 text-slate-500">
-              Taxonomy options are unavailable right now, so this filter cannot
+              Filter options are not available right now, so this list cannot
               be changed.
             </p>
           ) : filtered.length === 0 ? (
@@ -284,13 +283,13 @@ function FilterMultiSelect({
 export function SearchFilterPanel({
   taxonomy,
   taxonomyStatus,
-  taxonomyError,
   onRetryTaxonomy,
   draft,
   onChange,
   onReset,
   disabled,
 }: SearchFilterPanelProps) {
+  const [open, setOpen] = useState(false);
   const activeCount = activeFilterCount(searchFiltersFromDraft(draft));
   const taxonomyReady = taxonomyStatus === "ready" && taxonomy !== null;
   const taxonomyUnavailable = !taxonomyReady;
@@ -315,188 +314,213 @@ export function SearchFilterPanel({
                 id="search-filters-title"
                 className="text-lg font-semibold tracking-[-0.02em] text-white"
               >
-                Hard filters
+                Refine filters (optional)
               </h2>
-              <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                {activeCount} active
-              </span>
+              {activeCount > 0 ? (
+                <span className="rounded-full border border-signal-300/25 bg-signal-300/[0.08] px-2 py-0.5 text-[10px] font-medium text-signal-200">
+                  {activeCount} applied
+                </span>
+              ) : null}
             </div>
             <p className="mt-1 max-w-2xl text-[13px] leading-6 text-slate-400">
-              Explicit constraints exclude projects that do not match before
-              ranking. Soft preferences come from your saved academic profile
-              and can be updated separately.
+              Add must-have filters to narrow results. Leave them empty to let
+              your description and profile guide the search.
             </p>
           </div>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onReset}
-          disabled={disabled || activeCount === 0}
-        >
-          <RotateCcw aria-hidden="true" className="size-3.5" />
-          Clear filters
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeCount > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onReset}
+              disabled={disabled}
+            >
+              <RotateCcw aria-hidden="true" className="size-3.5" />
+              Clear filters
+            </Button>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setOpen((value) => !value)}
+            aria-expanded={open}
+            aria-controls="search-filters-body"
+          >
+            {open ? "Hide filters" : "Show filters"}
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                "size-4 transition-transform duration-200",
+                open && "rotate-180",
+              )}
+            />
+          </Button>
+        </div>
       </div>
 
-      {taxonomyUnavailable ? (
-        <div className="relative mt-5 flex flex-col gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-3 text-xs leading-5 text-slate-400 sm:flex-row sm:items-center sm:justify-between">
-          {taxonomyStatus === "error" ? (
-            <>
-              <span>
-                Taxonomy unavailable, so branch, category, domain, and
-                technology filters are disabled.
-                {taxonomyError ? ` ${taxonomyError}` : ""}
-              </span>
-              <Button variant="secondary" size="sm" onClick={onRetryTaxonomy}>
-                Retry taxonomy
-              </Button>
-            </>
-          ) : (
-            <span>
-              Loading the taxonomy to populate branch, category, domain, and
-              technology filters…
-            </span>
-          )}
+      {open ? (
+        <div id="search-filters-body" className="relative">
+          {taxonomyUnavailable ? (
+            <div className="relative mt-5 flex flex-col gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-3 text-xs leading-5 text-slate-400 sm:flex-row sm:items-center sm:justify-between">
+              {taxonomyStatus === "error" ? (
+                <>
+                  <span>
+                    Filter options could not load right now, so these filters
+                    are turned off. Try again in a moment.
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onRetryTaxonomy}
+                  >
+                    Try again
+                  </Button>
+                </>
+              ) : (
+                <span>Loading filter options…</span>
+              )}
+            </div>
+          ) : null}
+
+          <div className="relative mt-5 grid gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
+            <FilterSelect
+              label="Branch"
+              value={draft.branch_id}
+              disabled={disabled || taxonomyUnavailable}
+              onChange={(value) => onChange({ ...draft, branch_id: value })}
+            >
+              <option value="">Any branch</option>
+              {(taxonomy?.branches ?? []).map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}
+                </option>
+              ))}
+            </FilterSelect>
+
+            <FilterSelect
+              label="Project type"
+              value={draft.category_id}
+              disabled={disabled || taxonomyUnavailable}
+              onChange={(value) => onChange({ ...draft, category_id: value })}
+            >
+              <option value="">Any project type</option>
+              {(taxonomy?.categories ?? []).map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </FilterSelect>
+
+            <FilterSelect
+              label="Difficulty"
+              value={draft.difficulty}
+              disabled={disabled}
+              onChange={(value) =>
+                onChange({ ...draft, difficulty: value as DifficultyLevel | "" })
+              }
+            >
+              <option value="">Any difficulty</option>
+              {(
+                Object.entries(DIFFICULTY_LABELS) as [DifficultyLevel, string][]
+              ).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </FilterSelect>
+
+            <FilterSelect
+              label="Time available"
+              value={draft.duration}
+              disabled={disabled}
+              onChange={(value) =>
+                onChange({ ...draft, duration: value as DurationBucket | "" })
+              }
+            >
+              <option value="">Any time</option>
+              {(Object.entries(DURATION_LABELS) as [DurationBucket, string][]).map(
+                ([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ),
+              )}
+            </FilterSelect>
+
+            <FilterSelect
+              label="Hardware you have"
+              value={draft.hardware}
+              disabled={disabled}
+              onChange={(value) =>
+                onChange({ ...draft, hardware: value as HardwareLevel | "" })
+              }
+            >
+              <option value="">Any hardware</option>
+              {(Object.entries(HARDWARE_LABELS) as [HardwareLevel, string][]).map(
+                ([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ),
+              )}
+            </FilterSelect>
+          </div>
+
+          <div className="relative mt-4 grid gap-3.5 lg:grid-cols-2">
+            <FilterMultiSelect
+              label="Topics"
+              description="Match projects tagged with any selected topic."
+              searchPlaceholder="Search topics…"
+              options={taxonomy?.domains ?? []}
+              selectedIds={draft.domain_ids}
+              maxSelected={SEARCH_MAX_DOMAINS}
+              disabled={disabled || taxonomyUnavailable}
+              onToggle={(id) => {
+                const exists = draft.domain_ids.includes(id);
+                if (exists) {
+                  onChange({
+                    ...draft,
+                    domain_ids: draft.domain_ids.filter((item) => item !== id),
+                  });
+                } else if (draft.domain_ids.length < SEARCH_MAX_DOMAINS) {
+                  onChange({
+                    ...draft,
+                    domain_ids: [...draft.domain_ids, id],
+                  });
+                }
+              }}
+              onClear={() => onChange({ ...draft, domain_ids: [] })}
+            />
+            <FilterMultiSelect
+              label="Technologies"
+              description="Match projects that use any selected skill or tool."
+              searchPlaceholder="Search technologies…"
+              options={taxonomy?.skills ?? []}
+              selectedIds={draft.technology_ids}
+              maxSelected={SEARCH_MAX_TECHNOLOGIES}
+              disabled={disabled || taxonomyUnavailable}
+              onToggle={(id) => {
+                const exists = draft.technology_ids.includes(id);
+                if (exists) {
+                  onChange({
+                    ...draft,
+                    technology_ids: draft.technology_ids.filter(
+                      (item) => item !== id,
+                    ),
+                  });
+                } else if (draft.technology_ids.length < SEARCH_MAX_TECHNOLOGIES) {
+                  onChange({
+                    ...draft,
+                    technology_ids: [...draft.technology_ids, id],
+                  });
+                }
+              }}
+              onClear={() => onChange({ ...draft, technology_ids: [] })}
+            />
+          </div>
         </div>
       ) : null}
-
-      <div className="relative mt-5 grid gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
-        <FilterSelect
-          label="Academic branch"
-          value={draft.branch_id}
-          disabled={disabled || taxonomyUnavailable}
-          onChange={(value) => onChange({ ...draft, branch_id: value })}
-        >
-          <option value="">Any branch</option>
-          {(taxonomy?.branches ?? []).map((branch) => (
-            <option key={branch.id} value={branch.id}>
-              {branch.name}
-            </option>
-          ))}
-        </FilterSelect>
-
-        <FilterSelect
-          label="Project category"
-          value={draft.category_id}
-          disabled={disabled || taxonomyUnavailable}
-          onChange={(value) => onChange({ ...draft, category_id: value })}
-        >
-          <option value="">Any category</option>
-          {(taxonomy?.categories ?? []).map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-            </option>
-          ))}
-        </FilterSelect>
-
-        <FilterSelect
-          label="Difficulty"
-          value={draft.difficulty}
-          disabled={disabled}
-          onChange={(value) =>
-            onChange({ ...draft, difficulty: value as DifficultyLevel | "" })
-          }
-        >
-          <option value="">Any difficulty</option>
-          {(
-            Object.entries(DIFFICULTY_LABELS) as [DifficultyLevel, string][]
-          ).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </FilterSelect>
-
-        <FilterSelect
-          label="Available time"
-          value={draft.duration}
-          disabled={disabled}
-          onChange={(value) =>
-            onChange({ ...draft, duration: value as DurationBucket | "" })
-          }
-        >
-          <option value="">Any duration</option>
-          {(Object.entries(DURATION_LABELS) as [DurationBucket, string][]).map(
-            ([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ),
-          )}
-        </FilterSelect>
-
-        <FilterSelect
-          label="Hardware access"
-          value={draft.hardware}
-          disabled={disabled}
-          onChange={(value) =>
-            onChange({ ...draft, hardware: value as HardwareLevel | "" })
-          }
-        >
-          <option value="">Any hardware level</option>
-          {(Object.entries(HARDWARE_LABELS) as [HardwareLevel, string][]).map(
-            ([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ),
-          )}
-        </FilterSelect>
-      </div>
-
-      <div className="relative mt-4 grid gap-3.5 lg:grid-cols-2">
-        <FilterMultiSelect
-          label="Domains"
-          description="Match projects tagged with any selected domain."
-          searchPlaceholder="Search domains…"
-          options={taxonomy?.domains ?? []}
-          selectedIds={draft.domain_ids}
-          maxSelected={SEARCH_MAX_DOMAINS}
-          disabled={disabled || taxonomyUnavailable}
-          onToggle={(id) => {
-            const exists = draft.domain_ids.includes(id);
-            if (exists) {
-              onChange({
-                ...draft,
-                domain_ids: draft.domain_ids.filter((item) => item !== id),
-              });
-            } else if (draft.domain_ids.length < SEARCH_MAX_DOMAINS) {
-              onChange({
-                ...draft,
-                domain_ids: [...draft.domain_ids, id],
-              });
-            }
-          }}
-          onClear={() => onChange({ ...draft, domain_ids: [] })}
-        />
-        <FilterMultiSelect
-          label="Technologies"
-          description="Match projects tagged with any selected skill or tool."
-          searchPlaceholder="Search technologies…"
-          options={taxonomy?.skills ?? []}
-          selectedIds={draft.technology_ids}
-          maxSelected={SEARCH_MAX_TECHNOLOGIES}
-          disabled={disabled || taxonomyUnavailable}
-          onToggle={(id) => {
-            const exists = draft.technology_ids.includes(id);
-            if (exists) {
-              onChange({
-                ...draft,
-                technology_ids: draft.technology_ids.filter(
-                  (item) => item !== id,
-                ),
-              });
-            } else if (draft.technology_ids.length < SEARCH_MAX_TECHNOLOGIES) {
-              onChange({
-                ...draft,
-                technology_ids: [...draft.technology_ids, id],
-              });
-            }
-          }}
-          onClear={() => onChange({ ...draft, technology_ids: [] })}
-        />
-      </div>
     </section>
   );
 }

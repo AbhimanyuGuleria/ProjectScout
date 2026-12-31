@@ -8,11 +8,11 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "ProjectScout — Academic project discovery",
+    default: "ProjectScout — Find your student project",
     template: "%s · ProjectScout",
   },
   description:
-    "ProjectScout helps students choose academic projects with a precise profile, verified sources, explainable matches, and evidence-grounded roadmaps.",
+    "ProjectScout helps students find real projects from GitHub, arXiv, and Hugging Face that fit their skills, goals, and time — with links back to where each project came from.",
   applicationName: "ProjectScout",
   keywords: [
     "academic projects",

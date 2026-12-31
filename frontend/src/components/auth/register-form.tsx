@@ -32,8 +32,8 @@ function PasswordGuidance({ password }: { password: string }) {
   const strength = passwordStrength(password);
   const strengthMeta = {
     empty: { label: "Enter a password", bars: 0, color: "bg-white/10" },
-    weak: { label: "Below policy", bars: 1, color: "bg-rose-400" },
-    fair: { label: "Meets policy", bars: 2, color: "bg-ember-300" },
+    weak: { label: "Too weak", bars: 1, color: "bg-rose-400" },
+    fair: { label: "Good enough", bars: 2, color: "bg-ember-300" },
     strong: { label: "Strong", bars: 3, color: "bg-mint-400" },
   }[strength];
 
@@ -168,18 +168,26 @@ export function RegisterForm() {
         <span className="grid size-12 place-items-center rounded-2xl border border-mint-400/30 bg-mint-400/10 text-mint-300">
           <CircleCheck aria-hidden="true" className="size-6" />
         </span>
-        <p className="eyebrow mt-6 text-mint-300">Request accepted</p>
+        <p className="eyebrow mt-6 text-mint-300">Check your email</p>
         <h1 className="mt-2.5 text-2xl font-semibold tracking-[-0.03em] text-white">
-          Registration received
+          Account request received
         </h1>
         <p className="mt-3 text-sm leading-6.5 text-slate-300">
           {acceptedMessage}
         </p>
-        <p className="mt-4 rounded-xl border border-white/[0.08] bg-ink-950/45 p-3.5 text-xs leading-5 text-slate-400">
-          You can sign in immediately—email verification is optional for access.
-          Verification and reset messages are only delivered when an email
-          provider is configured for this deployment.
-        </p>
+        <div className="mt-4 rounded-xl border border-white/[0.08] bg-ink-950/45 p-3.5 text-xs leading-5 text-slate-400">
+          <p>
+            <span className="font-medium text-slate-200">What to do next:</span>{" "}
+            sign in with the email and password you just chose. If this is a new
+            account, we&apos;ve also sent a verification link to your inbox —
+            opening it is optional and can be done anytime.
+          </p>
+          <p className="mt-2">
+            Can&apos;t find the email? Check your spam folder. On a local
+            development setup, the verification token is printed in the server
+            log instead of being emailed.
+          </p>
+        </div>
         <div className="mt-6 flex flex-col gap-2.5">
           <Link
             href="/login"
@@ -196,12 +204,9 @@ export function RegisterForm() {
               className: "w-full",
             })}
           >
-            I have a verification token
+            I have a verification link or token
           </Link>
         </div>
-        <p className="mt-5 text-center text-xs leading-5 text-slate-500">
-          Use the email and password you just chose on the sign-in screen.
-        </p>
       </div>
     );
   }
@@ -210,8 +215,8 @@ export function RegisterForm() {
     <div className="animate-fade-up">
       <AuthHeading
         kicker="Create your account"
-        title="Start with your academic compass"
-        description="One secure account for your profile, skills, and interests—ready for verified project discovery as it launches."
+        title="Start finding your project"
+        description="One account for your profile, saved projects, comparisons, and learning plans."
       />
 
       <form onSubmit={handleSubmit} noValidate className="space-y-5">

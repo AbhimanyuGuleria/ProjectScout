@@ -65,33 +65,29 @@ export default function NotFound() {
           </div>
 
           <p className="relative eyebrow mt-8 text-signal-300">
-            Signal lost · off the map
+            Page not found
           </p>
           <h1 className="balance relative mt-3 text-3xl font-semibold tracking-[-0.035em] text-white sm:text-4xl">
-            This page isn&apos;t in our orbit.
+            We couldn&apos;t find that page.
           </h1>
           <p className="pretty relative mx-auto mt-3 max-w-md text-sm leading-6.5 text-slate-400">
-            The address may be mistyped, or the page hasn&apos;t shipped yet.
-            ProjectScout only links to capabilities that actually exist.
+            The address may be mistyped, or the page may have moved. Use one of
+            the buttons below to get back to ProjectScout.
           </p>
 
           <div className="relative mt-8 flex flex-col justify-center gap-3 sm:flex-row">
             <Link href="/" className={buttonClasses({ size: "md" })}>
               <Compass aria-hidden="true" className="size-4" />
-              Explore the home page
+              Go to the home page
             </Link>
             <Link
               href="/workspace"
               className={buttonClasses({ variant: "secondary", size: "md" })}
             >
               <LayoutDashboard aria-hidden="true" className="size-4" />
-              Open workspace
+              Open your workspace
             </Link>
           </div>
-
-          <p className="relative mt-6 font-mono text-[10px] tracking-[0.14em] text-slate-600 uppercase">
-            Error code · route not found
-          </p>
         </div>
       </main>
     </div>

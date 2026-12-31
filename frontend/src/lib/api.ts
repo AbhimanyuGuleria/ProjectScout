@@ -1,16 +1,21 @@
 import type {
+  AiStatus,
   AnalysisReport,
   AnalysisReportListResponse,
   ComparisonDetail,
   ComparisonListResponse,
   DashboardResponse,
+  DiscoveryRequest,
+  DiscoveryResponse,
   DurationBucket,
   ErrorEnvelope,
+  JobRead,
   MessageResponse,
   PasswordResetResponse,
   ProfileOverview,
   ProfileUpdate,
   ProjectDetail,
+  ProjectImprovement,
   ProjectView,
   Roadmap,
   RoadmapListResponse,
@@ -160,7 +165,7 @@ export async function apiRequest<T>(
       status: 0,
       code: "NETWORK_ERROR",
       message:
-        "ProjectScout could not reach the API. Check your connection and try again.",
+        "ProjectScout could not reach the server. Check your connection and try again.",
     });
   }
 
@@ -186,8 +191,8 @@ export async function apiRequest<T>(
       message:
         envelope?.error.message ??
         (response.status >= 500
-          ? "The API is temporarily unavailable. Please try again shortly."
-          : "The request could not be completed."),
+          ? "The service is temporarily unavailable. Please try again shortly."
+          : "We could not complete that request. Please try again."),
       details: envelope?.error.details,
       requestId: envelope?.error.request_id ?? null,
       retryAfterSeconds: readRetryAfter(envelope, response),
@@ -206,7 +211,10 @@ export async function apiRequest<T>(
       path === "/analysis-reports" ||
       path.startsWith("/analysis-reports/") ||
       path === "/roadmaps" ||
-      path.startsWith("/roadmaps/");
+      path.startsWith("/roadmaps/") ||
+      path === "/jobs" ||
+      path.startsWith("/jobs/") ||
+      path.startsWith("/ai/");
     if (
       response.status === 401 &&
       isProtectedResource &&
@@ -333,10 +341,24 @@ export const api = {
         body: payload,
         signal,
       }),
+    discover: (payload: DiscoveryRequest, signal?: AbortSignal) =>
+      apiRequest<DiscoveryResponse>("/search/discover", {
+        method: "POST",
+        body: payload,
+        signal,
+      }),
     get: (queryId: string, signal?: AbortSignal) =>
       apiRequest<SearchResponse>(`/search/${encodeURIComponent(queryId)}`, {
         signal,
       }),
+  },
+  jobs: {
+    get: (jobId: string, signal?: AbortSignal) =>
+      apiRequest<JobRead>(`/jobs/${encodeURIComponent(jobId)}`, { signal }),
+  },
+  ai: {
+    status: (signal?: AbortSignal) =>
+      apiRequest<AiStatus>("/ai/status", { signal }),
   },
   projects: {
     get: (projectId: string, signal?: AbortSignal) =>
@@ -346,6 +368,11 @@ export const api = {
     recordView: (projectId: string) =>
       apiRequest<ProjectView>(
         `/projects/${encodeURIComponent(projectId)}/views`,
+        { method: "POST" },
+      ),
+    improve: (projectId: string) =>
+      apiRequest<ProjectImprovement>(
+        `/projects/${encodeURIComponent(projectId)}/improve`,
         { method: "POST" },
       ),
   },

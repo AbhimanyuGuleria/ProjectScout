@@ -151,7 +151,7 @@ export function BasicsSection({
       id="section-profile"
       icon={<GraduationCap aria-hidden="true" className="size-5" />}
       title="Academic foundation & goals"
-      description="Where you are in your studies, what kind of project you want, and the real constraints you are working within."
+      description="Where you are in your studies, what kind of project you want, and the time, difficulty, and hardware limits you are working with."
       dirty={dirty}
       saving={saving}
     >
@@ -274,7 +274,7 @@ export function BasicsSection({
           <FieldMessage
             id="profile-study-level-error"
             error={fieldErrors.study_level}
-            hint="Helps calibrate how a project's scope is explained to you."
+            hint="Helps us explain project scope in a way that fits you."
           />
         </div>
 
@@ -464,7 +464,7 @@ export function BasicsSection({
           <FieldMessage
             id={fieldErrors.weekly_hours ? "profile-hours-error" : "profile-hours-hint"}
             error={fieldErrors.weekly_hours}
-            hint="A whole number from 1 to 80. Used later as a realistic workload constraint."
+            hint="A whole number from 1 to 80. We use this to suggest projects that fit your weekly time."
           />
         </div>
 

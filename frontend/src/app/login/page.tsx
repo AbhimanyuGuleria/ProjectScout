@@ -7,7 +7,7 @@ import { LoginForm } from "@/components/auth/login-form";
 export const metadata: Metadata = {
   title: "Sign in",
   description:
-    "Sign in to your ProjectScout workspace to manage your academic profile and preferences.",
+    "Sign in to your ProjectScout account to search projects and manage your profile.",
 };
 
 export default function LoginPage() {

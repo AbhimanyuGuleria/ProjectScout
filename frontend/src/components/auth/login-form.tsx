@@ -110,7 +110,7 @@ export function LoginForm() {
       <AuthHeading
         kicker="Welcome back"
         title="Sign in to your workspace"
-        description="Pick up your academic profile and stay ready for every capability as it comes online."
+        description="Pick up your profile, saved projects, comparisons, and learning plans."
       />
 
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
@@ -199,7 +199,7 @@ export function LoginForm() {
 
       <div className="mt-7 flex flex-col items-center gap-2 text-center text-xs text-slate-500">
         <p>
-          Have a verification token?{" "}
+          Have a verification link or token?{" "}
           <Link
             href="/verify-email"
             className="font-medium text-slate-300 underline decoration-white/20 underline-offset-4 transition hover:text-signal-200"
@@ -207,10 +207,7 @@ export function LoginForm() {
             Verify your email
           </Link>
         </p>
-        <p>
-          Session stays active for up to 30 days on this device unless you sign
-          out.
-        </p>
+        <p>You&apos;ll stay signed in on this device until you sign out.</p>
       </div>
     </div>
   );

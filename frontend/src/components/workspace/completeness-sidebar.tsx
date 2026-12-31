@@ -32,10 +32,10 @@ export function CompletenessSidebar({
           className="pointer-events-none absolute -top-20 -right-16 size-48 rounded-full bg-signal-400/[0.1] blur-3xl"
         />
         <div className="relative flex items-center justify-between gap-2">
-          <p className="eyebrow text-signal-300">Profile depth</p>
-          <span className="inline-flex items-center gap-1.5 font-mono text-[9px] tracking-[0.1em] text-slate-500 uppercase">
+          <p className="eyebrow text-signal-300">Profile completeness</p>
+          <span className="inline-flex items-center gap-1.5 text-[10px] text-slate-500">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-mint-400" />
-            Saved data
+            Saved details
           </span>
         </div>
 
@@ -50,8 +50,8 @@ export function CompletenessSidebar({
 
         <p className="relative mt-4 text-center text-[13px] leading-5 text-slate-400">
           {completed === total
-            ? "Every profile signal is saved. Your compass is fully calibrated."
-            : `${total - completed} ${total - completed === 1 ? "signal is" : "signals are"} still open. Completeness reflects saved data only.`}
+            ? "Every profile detail is saved. Your profile is complete."
+            : `${total - completed} ${total - completed === 1 ? "detail is" : "details are"} still open. This is based on your saved details only.`}
         </p>
 
         {nextItem ? (
@@ -63,8 +63,8 @@ export function CompletenessSidebar({
               <Sparkles aria-hidden="true" className="size-3.5" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block font-mono text-[9px] tracking-[0.14em] text-signal-300 uppercase">
-                Next best step
+              <span className="block text-[10px] font-medium tracking-wide text-signal-300 uppercase">
+                Next step
               </span>
               <span className="mt-1 block text-[13px] font-medium text-white">
                 {nextItem.label}
@@ -84,18 +84,18 @@ export function CompletenessSidebar({
               <CircleCheck aria-hidden="true" className="size-4" />
             </span>
             <p className="text-xs leading-5 text-slate-300">
-              All 11 signals are set. Your profile now powers search ranking,
-              gap analysis, and learning roadmaps.
+              All profile details are set. Search, learning gaps, and roadmaps
+              now use your profile.
             </p>
           </div>
         )}
       </div>
 
       {/* Checklist */}
-      <nav aria-label="Profile signal checklist" className="glass-panel rounded-3xl p-5">
+      <nav aria-label="Profile checklist" className="glass-panel rounded-3xl p-5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-white">Signal checklist</h2>
-          <span className="font-mono text-[10px] text-slate-500">
+          <h2 className="text-sm font-semibold text-white">Profile checklist</h2>
+          <span className="text-[10px] text-slate-500">
             {completed} / {total}
           </span>
         </div>

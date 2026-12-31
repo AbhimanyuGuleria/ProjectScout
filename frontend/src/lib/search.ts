@@ -1,20 +1,17 @@
 import {
-  COMPONENT_LABELS,
   DIFFICULTY_LABELS,
   DURATION_LABELS,
   HARDWARE_LABELS,
-  RANKING_COMPONENT_ORDER,
-  RETRIEVAL_MODE_LABELS,
+  SOURCE_LABELS,
 } from "@/lib/labels";
 import type {
-  ComponentScore,
   DifficultyLevel,
   DurationBucket,
   HardwareLevel,
-  RetrievalInfo,
-  ScoreBreakdown,
   SearchFilters,
   SearchRequest,
+  SearchSource,
+  SourceName,
   TaxonomyResponse,
 } from "@/lib/types";
 
@@ -76,13 +73,13 @@ export function searchFilterDraftFromFilters(
 export function validateSearchQuery(query: string): string | null {
   const length = query.trim().length;
   if (length === 0) {
-    return "Enter a search query.";
+    return "Describe the kind of project you want first.";
   }
   if (length < SEARCH_QUERY_MIN_LENGTH) {
-    return `Enter at least ${SEARCH_QUERY_MIN_LENGTH} characters to search.`;
+    return `Add a little more detail (at least ${SEARCH_QUERY_MIN_LENGTH} characters).`;
   }
   if (length > SEARCH_QUERY_MAX_LENGTH) {
-    return `Keep the query to ${SEARCH_QUERY_MAX_LENGTH} characters or fewer.`;
+    return `Keep your description to ${SEARCH_QUERY_MAX_LENGTH} characters or fewer.`;
   }
   return null;
 }
@@ -162,19 +159,19 @@ export function activeFilterChips(
   if (filters.category_id) {
     chips.push({
       key: "category",
-      label: "Category",
+      label: "Project type",
       value: lookupName(
         taxonomy?.categories,
         filters.category_id,
-        "Selected category",
+        "Selected project type",
       ),
     });
   }
   for (const domainId of filters.domain_ids) {
     chips.push({
       key: `domain-${domainId}`,
-      label: "Domain",
-      value: lookupName(taxonomy?.domains, domainId, "Selected domain"),
+      label: "Topic",
+      value: lookupName(taxonomy?.domains, domainId, "Selected topic"),
     });
   }
   for (const technologyId of filters.technology_ids) {
@@ -194,7 +191,7 @@ export function activeFilterChips(
   if (filters.duration) {
     chips.push({
       key: "duration",
-      label: "Duration",
+      label: "Time needed",
       value: DURATION_LABELS[filters.duration],
     });
   }
@@ -206,49 +203,6 @@ export function activeFilterChips(
     });
   }
   return chips;
-}
-
-export interface ComponentRow {
-  key: string;
-  label: string;
-  component: ComponentScore;
-}
-
-export function componentRows(breakdown: ScoreBreakdown): ComponentRow[] {
-  const known: string[] = RANKING_COMPONENT_ORDER.filter(
-    (key) => key in breakdown.components,
-  );
-  const extra = Object.keys(breakdown.components)
-    .filter(
-      (key) => !(RANKING_COMPONENT_ORDER as readonly string[]).includes(key),
-    )
-    .sort();
-  return [...known, ...extra].map((key) => ({
-    key,
-    label: COMPONENT_LABELS[key] ?? humanizeToken(key),
-    component: breakdown.components[key] as ComponentScore,
-  }));
-}
-
-export function contributionPercent(score: ComponentScore): number {
-  if (!Number.isFinite(score.contribution)) {
-    return 0;
-  }
-  return Math.max(0, Math.min(100, score.contribution * 100));
-}
-
-export function formatScore(value: number, digits = 3): string {
-  if (!Number.isFinite(value)) {
-    return "—";
-  }
-  return value.toFixed(digits);
-}
-
-export function formatContribution(value: number): string {
-  if (!Number.isFinite(value)) {
-    return "—";
-  }
-  return value > 0 ? `+${value.toFixed(3)}` : value.toFixed(3);
 }
 
 export function formatPercent(value: number | null): string {
@@ -266,16 +220,6 @@ export function humanizeToken(value: string): string {
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
-export function retrievalModeDescription(retrieval: RetrievalInfo): string {
-  if (retrieval.mode === "hybrid") {
-    return RETRIEVAL_MODE_LABELS.hybrid;
-  }
-  if (retrieval.degraded_reason === "EMBEDDING_UNAVAILABLE") {
-    return "Keyword-only fallback — embeddings unavailable";
-  }
-  return RETRIEVAL_MODE_LABELS.keyword_only;
-}
-
 export interface AttributionEntry {
   key: string;
   label: string;
@@ -284,7 +228,7 @@ export interface AttributionEntry {
 
 /**
  * Shows only primitive attribution values (and string/number arrays) so raw
- * nested payloads are not dumped into the card.
+ * nested payloads are not dumped into the page.
  */
 export function attributionEntries(
   attribution: Record<string, unknown> | null,
@@ -328,4 +272,91 @@ export function safeExternalUrl(value: string): string | null {
   } catch {
     return null;
   }
+}
+
+export interface GroupedSourceLink {
+  id: string;
+  source: SourceName;
+  sourceLabel: string;
+  title: string;
+  url: string | null;
+  externalId: string;
+  updatedAt: string | null;
+}
+
+export interface GroupedProjectSources {
+  papers: GroupedSourceLink[];
+  datasets: GroupedSourceLink[];
+  projectLinks: GroupedSourceLink[];
+}
+
+function isDatasetSource(source: SearchSource): boolean {
+  if (source.source !== "huggingface") {
+    return false;
+  }
+  const resourceType = source.attribution?.resource_type;
+  return (
+    resourceType === "dataset" ||
+    source.external_id.startsWith("dataset:")
+  );
+}
+
+function sourceDisplayTitle(source: SearchSource): string {
+  const attribution = source.attribution ?? {};
+  const candidateKeys = ["title", "full_name", "repo_id", "name"];
+  for (const key of candidateKeys) {
+    const raw = attribution[key];
+    if (typeof raw === "string" && raw.trim()) {
+      return raw.trim();
+    }
+  }
+  if (source.source === "arxiv") {
+    return source.external_id
+      ? `Research paper (${source.external_id})`
+      : "Research paper";
+  }
+  if (source.source === "github") {
+    return source.external_id || "GitHub repository";
+  }
+  if (source.source === "huggingface") {
+    const cleaned = source.external_id.replace(/^(dataset|model|space):/, "");
+    if (isDatasetSource(source)) {
+      return cleaned ? `Dataset: ${cleaned}` : "Dataset on Hugging Face";
+    }
+    return cleaned || "Resource on Hugging Face";
+  }
+  return source.external_id || "Project link";
+}
+
+/**
+ * Groups stored source links so students see research papers, datasets, and
+ * project pages separately. Nothing is invented: only stored sources are shown.
+ */
+export function groupProjectSources(
+  sources: readonly SearchSource[],
+): GroupedProjectSources {
+  const grouped: GroupedProjectSources = {
+    papers: [],
+    datasets: [],
+    projectLinks: [],
+  };
+  for (const source of sources) {
+    const link: GroupedSourceLink = {
+      id: source.id,
+      source: source.source,
+      sourceLabel: SOURCE_LABELS[source.source] ?? humanizeToken(source.source),
+      title: sourceDisplayTitle(source),
+      url: safeExternalUrl(source.source_url),
+      externalId: source.external_id,
+      updatedAt: source.source_updated_at,
+    };
+    if (source.source === "arxiv") {
+      grouped.papers.push(link);
+    } else if (isDatasetSource(source)) {
+      grouped.datasets.push(link);
+    } else {
+      grouped.projectLinks.push(link);
+    }
+  }
+  return grouped;
 }

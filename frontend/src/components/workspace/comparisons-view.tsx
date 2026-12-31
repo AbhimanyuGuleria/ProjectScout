@@ -23,6 +23,7 @@ import type {
   ComparisonDetail,
   ComparisonListItem,
 } from "@/lib/types";
+import { AI_OFFLINE_MESSAGE, useAiStatus } from "@/lib/use-ai-status";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_META: Record<
@@ -30,23 +31,27 @@ const CATEGORY_META: Record<
   { label: string; badgeClass: string }
 > = {
   source_fact: {
-    label: "Source fact",
+    label: "From the source",
     badgeClass: "border-signal-300/25 bg-signal-300/[0.08] text-signal-200",
   },
   derived_tag: {
-    label: "Derived tag",
+    label: "Topic or tool tag",
     badgeClass: "border-orbit-300/25 bg-orbit-300/[0.08] text-orbit-300",
   },
   heuristic_estimate: {
-    label: "Estimated",
+    label: "Estimate",
     badgeClass: "border-ember-300/25 bg-ember-300/[0.08] text-ember-300",
   },
 };
+
+const AI_SUMMARY_DISABLED_MESSAGE =
+  "AI summaries are not switched on for this server yet. You can still compare projects side by side above.";
 
 export function ComparisonsView() {
   const searchParams = useSearchParams();
   const initialId = searchParams.get("id");
   const { toast } = useToast();
+  const aiStatus = useAiStatus();
 
   const [list, setList] = useState<ComparisonListItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialId);
@@ -155,16 +160,29 @@ export function ComparisonsView() {
       );
       toast({
         tone: "success",
-        title: "Grounded AI summary generated",
+        title: "AI summary ready",
       });
     } catch (caught) {
-      if (isApiError(caught) && caught.status === 503) {
-        setSummaryNotice(caught.message);
+      if (
+        isApiError(caught) &&
+        (caught.status === 503 || caught.code === "AI_DISABLED")
+      ) {
+        setSummaryNotice(AI_SUMMARY_DISABLED_MESSAGE);
+      } else if (isApiError(caught) && caught.code === "AI_INVALID_OUTPUT") {
+        setSummaryNotice(
+          "The summary came back unclear or included links we could not check, so it was not saved. Please try again.",
+        );
+        toast({
+          tone: "error",
+          title: "Could not create an AI summary",
+          description:
+            "The answer could not be checked against the project details. Please try again.",
+        });
       } else {
         setSummaryNotice(describeError(caught));
         toast({
           tone: "error",
-          title: "Could not generate AI summary",
+          title: "Could not create an AI summary",
           description: describeError(caught),
         });
       }
@@ -201,14 +219,14 @@ export function ComparisonsView() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow text-signal-300">Decision matrix</p>
+          <p className="eyebrow text-signal-300">Compare projects</p>
           <h1 className="mt-1.5 text-2xl font-semibold tracking-[-0.03em] text-white sm:text-3xl">
             Project comparisons
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-400">
-            Deterministic side-by-side matrix built from stored records. AI
-            narrative summaries are optional, strictly validated, and cite
-            stored evidence IDs only.
+            See your saved projects side by side. Each row shows whether a
+            detail came from the source, from our topic tags, or from an
+            estimate. AI summaries are optional.
           </p>
         </div>
         <Link
@@ -304,29 +322,34 @@ export function ComparisonsView() {
                         {detail.title ?? "Comparison matrix"}
                       </h2>
                       <p className="text-xs text-slate-500">
-                        Source facts, derived tags, and heuristic estimates are
-                        labelled separately.
+                        Each row is marked as source detail, topic or tool tag,
+                        or estimate.
                       </p>
                     </div>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      loading={summaryBusy}
-                      onClick={() => void handleGenerateSummary()}
-                    >
-                      <Sparkles aria-hidden="true" className="size-4 text-ember-300" />
-                      {detail.summary.status === "completed"
-                        ? "Regenerate AI summary"
-                        : "Generate AI summary"}
-                    </Button>
+                    {aiStatus.available ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={summaryBusy}
+                        onClick={() => void handleGenerateSummary()}
+                      >
+                        <Sparkles
+                          aria-hidden="true"
+                          className="size-4 text-ember-300"
+                        />
+                        {detail.summary.status === "completed"
+                          ? "Write a new AI summary"
+                          : "Generate AI summary"}
+                      </Button>
+                    ) : null}
                   </div>
 
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[640px] border-collapse text-left text-sm">
                       <thead>
                         <tr className="border-b border-white/[0.07] bg-white/[0.02]">
-                          <th className="w-52 px-5 py-3 font-mono text-[10px] tracking-[0.12em] text-slate-500 uppercase">
-                            Attribute
+                          <th className="w-52 px-5 py-3 text-[10px] font-medium tracking-[0.12em] text-slate-500 uppercase">
+                            Detail
                           </th>
                           {detail.projects.map((project) => (
                             <th key={project.id} className="px-5 py-3">
@@ -373,8 +396,8 @@ export function ComparisonsView() {
                                 >
                                   <span>{cell.display}</span>
                                   {cell.confidence !== null ? (
-                                    <span className="mt-1 block font-mono text-[10px] text-slate-500">
-                                      Confidence{" "}
+                                    <span className="mt-1 block text-[10px] text-slate-500">
+                                      Our confidence:{" "}
                                       {formatPercent(cell.confidence)}
                                     </span>
                                   ) : null}
@@ -389,25 +412,21 @@ export function ComparisonsView() {
                 </section>
 
                 <section className="glass-panel rounded-3xl p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Sparkles
-                        aria-hidden="true"
-                        className="size-4 text-ember-300"
-                      />
-                      <h3 className="text-base font-semibold text-white">
-                        Optional AI narrative
-                      </h3>
-                    </div>
-                    {detail.summary.provider ? (
-                      <span className="font-mono text-[10px] text-slate-500 uppercase">
-                        {detail.summary.provider}
-                        {detail.summary.model
-                          ? ` · ${detail.summary.model}`
-                          : ""}
-                      </span>
-                    ) : null}
+                  <div className="flex items-center gap-2">
+                    <Sparkles
+                      aria-hidden="true"
+                      className="size-4 text-ember-300"
+                    />
+                    <h3 className="text-base font-semibold text-white">
+                      Optional AI summary
+                    </h3>
                   </div>
+
+                  {!aiStatus.loading && !aiStatus.available ? (
+                    <p className="mt-3 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 text-sm leading-6 text-slate-400">
+                      {aiStatus.message ?? AI_OFFLINE_MESSAGE}
+                    </p>
+                  ) : null}
 
                   {summaryNotice ? (
                     <div
@@ -428,49 +447,58 @@ export function ComparisonsView() {
                       <p className="leading-6">
                         {detail.summary.content.overview}
                       </p>
-                      <p className="font-mono text-[10px] text-slate-500 uppercase">
-                        AI-generated content · validated against stored evidence
-                        IDs (no AI-generated URLs)
+                      <p className="text-[11px] leading-5 text-slate-500">
+                        Written by AI from the stored project details above.
+                        Links always come from the original sources.
                       </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {detail.summary.evidence_refs.map((ref) => {
-                          const ev = evidenceById.get(ref);
-                          const url = ev?.source_url
-                            ? safeExternalUrl(ev.source_url)
-                            : null;
-                          return url ? (
-                            <a
-                              key={ref}
-                              href={url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-full border border-signal-300/25 bg-signal-300/[0.07] px-2.5 py-1 font-mono text-[10px] text-signal-200 hover:bg-signal-300/[0.14]"
-                            >
-                              {ev?.label ?? ref}
-                              <ExternalLink aria-hidden="true" className="size-3" />
-                            </a>
-                          ) : (
-                            <span
-                              key={ref}
-                              className="rounded-full border border-white/[0.1] bg-white/[0.03] px-2.5 py-1 font-mono text-[10px] text-slate-400"
-                            >
-                              {ev?.label ?? ref}
-                            </span>
-                          );
-                        })}
-                      </div>
+                      {detail.summary.evidence_refs.length > 0 ? (
+                        <div>
+                          <p className="text-[11px] font-medium tracking-wide text-slate-500 uppercase">
+                            Sources used
+                          </p>
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {detail.summary.evidence_refs.map((ref) => {
+                              const ev = evidenceById.get(ref);
+                              const url = ev?.source_url
+                                ? safeExternalUrl(ev.source_url)
+                                : null;
+                              return url ? (
+                                <a
+                                  key={ref}
+                                  href={url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-full border border-signal-300/25 bg-signal-300/[0.07] px-2.5 py-1 text-[10px] text-signal-200 hover:bg-signal-300/[0.14]"
+                                >
+                                  {ev?.label ?? "Source link"}
+                                  <ExternalLink
+                                    aria-hidden="true"
+                                    className="size-3"
+                                  />
+                                </a>
+                              ) : (
+                                <span
+                                  key={ref}
+                                  className="rounded-full border border-white/[0.1] bg-white/[0.03] px-2.5 py-1 text-[10px] text-slate-400"
+                                >
+                                  {ev?.label ?? "Source detail"}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   ) : detail.summary.status === "failed" ? (
                     <p className="mt-3 text-sm text-rose-300">
-                      Last summary attempt failed:{" "}
-                      {detail.summary.error_message ??
-                        detail.summary.error_code ??
-                        "Unknown error."}
+                      We couldn&apos;t create an AI summary for this comparison.
+                      You can try again, or keep using the side-by-side table
+                      above.
                     </p>
                   ) : (
                     <p className="mt-3 text-sm text-slate-400">
-                      No AI narrative has been generated yet. The deterministic
-                      matrix above works even when AI is disabled.
+                      No AI summary yet. The side-by-side table above works with
+                      or without AI.
                     </p>
                   )}
                 </section>

@@ -6,7 +6,7 @@ import { ResetPasswordForm } from "@/components/auth/reset-password-form";
 
 export const metadata: Metadata = {
   title: "Choose a new password",
-  description: "Complete a ProjectScout password reset with a single-use token.",
+  description: "Choose a new password for your ProjectScout account.",
 };
 
 export default function ResetPasswordPage() {

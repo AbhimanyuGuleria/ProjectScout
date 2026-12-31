@@ -1,28 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { COMPONENT_LABELS, RANKING_COMPONENT_ORDER } from "@/lib/labels";
 import {
   activeFilterChips,
   activeFilterCount,
   attributionEntries,
   buildSearchRequest,
-  componentRows,
-  contributionPercent,
   emptySearchFilterDraft,
-  formatContribution,
   formatPercent,
-  formatScore,
+  groupProjectSources,
   humanizeToken,
-  retrievalModeDescription,
   safeExternalUrl,
   searchFilterDraftFromFilters,
   searchFiltersFromDraft,
   validateSearchQuery,
 } from "@/lib/search";
 import type {
-  ComponentScore,
-  ScoreBreakdown,
   SearchFilters,
+  SearchSource,
   TaxonomyResponse,
 } from "@/lib/types";
 
@@ -89,21 +83,27 @@ function makeFilters(overrides: Partial<SearchFilters> = {}): SearchFilters {
   };
 }
 
-function scored(overrides: Partial<ComponentScore> = {}): ComponentScore {
+function makeSource(overrides: Partial<SearchSource> = {}): SearchSource {
   return {
-    status: "scored",
-    score: 0.8,
-    weight: 0.28,
-    active_weight: 0.28,
-    contribution: 0.224,
+    id: "source-1",
+    source: "github",
+    external_id: "org/repo",
+    source_url: "https://github.com/org/repo",
+    source_updated_at: "2026-01-01T00:00:00Z",
+    retrieved_at: "2026-01-02T00:00:00Z",
+    attribution: null,
     ...overrides,
   };
 }
 
 describe("search query validation", () => {
   it("rejects empty, short, and overlong queries", () => {
-    expect(validateSearchQuery("")).toBe("Enter a search query.");
-    expect(validateSearchQuery("   ")).toBe("Enter a search query.");
+    expect(validateSearchQuery("")).toBe(
+      "Describe the kind of project you want first.",
+    );
+    expect(validateSearchQuery("   ")).toBe(
+      "Describe the kind of project you want first.",
+    );
     expect(validateSearchQuery("a")).toMatch(/at least 2 characters/);
     expect(validateSearchQuery("a".repeat(301))).toMatch(/300 characters/);
   });
@@ -192,7 +192,7 @@ describe("search filter drafts", () => {
     ).toBe(5);
   });
 
-  it("labels active chips with taxonomy names and safe fallbacks", () => {
+  it("labels active chips with readable names and safe fallbacks", () => {
     const chips = activeFilterChips(
       makeFilters({
         branch_id: "branch-cs",
@@ -207,92 +207,29 @@ describe("search filter drafts", () => {
     );
     expect(chips).toEqual([
       { key: "branch", label: "Branch", value: "Computer Science & Engineering" },
-      { key: "category", label: "Category", value: "Application" },
-      { key: "domain-domain-ml", label: "Domain", value: "Machine Learning" },
+      { key: "category", label: "Project type", value: "Application" },
+      { key: "domain-domain-ml", label: "Topic", value: "Machine Learning" },
       {
         key: "domain-unknown-domain",
-        label: "Domain",
-        value: "Selected domain",
+        label: "Topic",
+        value: "Selected topic",
       },
       { key: "technology-skill-py", label: "Technology", value: "Python" },
       { key: "difficulty", label: "Difficulty", value: "Intermediate" },
-      { key: "duration", label: "Duration", value: "3+ months" },
+      { key: "duration", label: "Time needed", value: "3+ months" },
       { key: "hardware", label: "Hardware", value: "Specialized equipment" },
     ]);
     expect(activeFilterChips(makeFilters(), null)).toEqual([]);
   });
 });
 
-describe("score breakdown helpers", () => {
-  it("orders components canonically and appends unknown keys", () => {
-    const rows = componentRows({
-      components: {
-        keyword: scored({ weight: 0.08 }),
-        semantic: scored(),
-        custom_metric: scored({ weight: 0.01 }),
-        another: scored({ weight: 0.01 }),
-      },
-      active_weight_total: 0.5,
-      missing_evidence: [],
-      no_preference: [],
-      keyword: { query_terms: [], matched_terms: [] },
-      source_facts: {
-        source_count: 1,
-        sources: ["github"],
-        completeness: 1,
-        reliability: 1,
-        recency: 1,
-        age_days: 1,
-        newest_source_at: null,
-      },
-    });
-    expect(rows.map((row) => row.key)).toEqual([
-      "semantic",
-      "keyword",
-      "another",
-      "custom_metric",
-    ]);
-    expect(rows[0]?.label).toBe(COMPONENT_LABELS.semantic);
-    expect(rows[2]?.label).toBe("Another");
-    expect(RANKING_COMPONENT_ORDER).toHaveLength(10);
-    for (const key of RANKING_COMPONENT_ORDER) {
-      expect(COMPONENT_LABELS[key]).toBeTruthy();
-    }
-  });
-
+describe("display helpers", () => {
   it("normalizes numeric display safely", () => {
-    expect(contributionPercent(scored({ contribution: 0.224 }))).toBeCloseTo(
-      22.4,
-    );
-    expect(contributionPercent(scored({ contribution: -1 }))).toBe(0);
-    expect(contributionPercent(scored({ contribution: 2 }))).toBe(100);
-    expect(contributionPercent(scored({ contribution: Number.NaN }))).toBe(0);
-    expect(formatScore(0.7421)).toBe("0.742");
-    expect(formatScore(Number.NaN)).toBe("—");
-    expect(formatContribution(0.224)).toBe("+0.224");
-    expect(formatContribution(0)).toBe("0.000");
     expect(formatPercent(0.875)).toBe("88%");
     expect(formatPercent(null)).toBe("—");
+    expect(formatPercent(Number.NaN)).toBe("—");
     expect(humanizeToken("rule_based")).toBe("Rule based");
     expect(humanizeToken("  ")).toBe("Not specified");
-  });
-
-  it("describes hybrid and degraded retrieval modes", () => {
-    expect(
-      retrievalModeDescription({ mode: "hybrid", degraded_reason: null }),
-    ).toBe("Hybrid retrieval");
-    expect(
-      retrievalModeDescription({
-        mode: "keyword_only",
-        degraded_reason: "EMBEDDING_UNAVAILABLE",
-      }),
-    ).toBe("Keyword-only fallback — embeddings unavailable");
-    expect(
-      retrievalModeDescription({
-        mode: "keyword_only",
-        degraded_reason: "OTHER",
-      }),
-    ).toBe("Keyword-only retrieval");
   });
 
   it("accepts only http(s) external URLs", () => {
@@ -326,24 +263,106 @@ describe("score breakdown helpers", () => {
     ]);
     expect(attributionEntries(null)).toEqual([]);
   });
+});
 
-  it("keeps the breakdown type compatible with fixture shapes", () => {
-    const breakdown: ScoreBreakdown = {
-      components: { semantic: scored() },
-      active_weight_total: 0.28,
-      missing_evidence: [],
-      no_preference: [],
-      keyword: { query_terms: ["vision"], matched_terms: ["vision"] },
-      source_facts: {
-        source_count: 2,
-        sources: ["github", "arxiv"],
-        completeness: 1,
-        reliability: 0.9,
-        recency: 0.8,
-        age_days: 30,
-        newest_source_at: "2026-01-01T00:00:00Z",
-      },
-    };
-    expect(breakdown.components.semantic?.contribution).toBe(0.224);
+describe("groupProjectSources", () => {
+  it("groups stored sources into papers, datasets, and project links", () => {
+    const grouped = groupProjectSources([
+      makeSource({
+        id: "gh",
+        source: "github",
+        attribution: { full_name: "org/repo" },
+      }),
+      makeSource({
+        id: "paper",
+        source: "arxiv",
+        external_id: "2401.00001",
+        source_url: "https://arxiv.org/abs/2401.00001",
+        attribution: { title: "A Useful Paper" },
+      }),
+      makeSource({
+        id: "hf-dataset",
+        source: "huggingface",
+        external_id: "dataset:org/data",
+        source_url: "https://huggingface.co/datasets/org/data",
+        attribution: { resource_type: "dataset" },
+      }),
+      makeSource({
+        id: "hf-model",
+        source: "huggingface",
+        external_id: "org/model",
+        source_url: "https://huggingface.co/org/model",
+        attribution: { resource_type: "model" },
+      }),
+      makeSource({
+        id: "hf-dataset-prefix",
+        source: "huggingface",
+        external_id: "dataset:org/other",
+        source_url: "https://huggingface.co/datasets/org/other",
+      }),
+    ]);
+
+    expect(grouped.projectLinks.map((item) => item.id)).toEqual([
+      "gh",
+      "hf-model",
+    ]);
+    expect(grouped.papers.map((item) => item.id)).toEqual(["paper"]);
+    expect(grouped.datasets.map((item) => item.id)).toEqual([
+      "hf-dataset",
+      "hf-dataset-prefix",
+    ]);
+
+    expect(grouped.projectLinks[0]).toMatchObject({
+      title: "org/repo",
+      sourceLabel: "GitHub",
+      url: "https://github.com/org/repo",
+    });
+    expect(grouped.papers[0]?.title).toBe("A Useful Paper");
+    expect(grouped.datasets[0]?.title).toBe("Dataset: org/data");
+    expect(grouped.datasets[1]?.title).toBe("Dataset: org/other");
+    expect(grouped.projectLinks[1]?.title).toBe("org/model");
+  });
+
+  it("falls back to readable titles and drops unsafe URLs", () => {
+    const grouped = groupProjectSources([
+      makeSource({
+        id: "paper",
+        source: "arxiv",
+        external_id: "2401.00001",
+        source_url: "javascript:alert(1)",
+        attribution: null,
+      }),
+      makeSource({
+        id: "repo",
+        source: "github",
+        external_id: "",
+        source_url: "not a url",
+        attribution: null,
+      }),
+      makeSource({
+        id: "hf",
+        source: "huggingface",
+        external_id: "",
+        source_url: "https://huggingface.co/x",
+        attribution: null,
+      }),
+    ]);
+
+    expect(grouped.papers[0]).toMatchObject({
+      title: "Research paper (2401.00001)",
+      url: null,
+    });
+    expect(grouped.projectLinks[0]?.title).toBe("GitHub repository");
+    expect(grouped.projectLinks[1]?.title).toBe(
+      "Resource on Hugging Face",
+    );
+  });
+
+  it("returns three empty groups for no sources", () => {
+    expect(groupProjectSources([])).toEqual({
+      papers: [],
+      datasets: [],
+      projectLinks: [],
+    });
   });
 });

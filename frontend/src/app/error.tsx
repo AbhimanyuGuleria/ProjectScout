@@ -18,14 +18,6 @@ export default function ErrorBoundary({
     console.error("ProjectScout route error:", error);
   }, [error]);
 
-  const digest =
-    error &&
-    typeof error === "object" &&
-    "digest" in error &&
-    typeof (error as { digest?: unknown }).digest === "string"
-      ? (error as { digest: string }).digest
-      : null;
-
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">
       <div
@@ -54,21 +46,14 @@ export default function ErrorBoundary({
           <span className="grid size-12 place-items-center rounded-2xl border border-rose-400/30 bg-rose-400/10 text-rose-200">
             <TriangleAlert aria-hidden="true" className="size-5" />
           </span>
-          <p className="eyebrow mt-6 text-rose-300">Unexpected turbulence</p>
+          <p className="eyebrow mt-6 text-rose-300">Something went wrong</p>
           <h1 className="balance mt-3 text-2xl font-semibold tracking-[-0.03em] text-white sm:text-3xl">
-            Something went off course.
+            Something went wrong on this page.
           </h1>
           <p className="pretty mt-3 text-sm leading-6.5 text-slate-400">
-            This part of the interface hit an unexpected error. Your saved
-            profile data is safe on the server. Try rendering the view again,
-            or head back home if the problem persists.
+            This page hit an unexpected error. Your saved profile and projects
+            are safe. Try again, or go back home if the problem keeps happening.
           </p>
-
-          {digest ? (
-            <p className="mt-4 rounded-xl border border-white/[0.08] bg-ink-950/50 px-3.5 py-2.5 font-mono text-[11px] text-slate-500">
-              Reference ID: <span className="text-slate-300">{digest}</span>
-            </p>
-          ) : null}
 
           <div className="mt-7 flex flex-col gap-3 sm:flex-row">
             <Button size="md" onClick={() => retry()}>

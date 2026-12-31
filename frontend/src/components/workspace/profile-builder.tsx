@@ -87,7 +87,7 @@ function ProfileSkeleton() {
           <div className="skeleton h-40 w-full rounded-2xl" />
         </div>
       </div>
-      <span className="sr-only">Loading your profile and taxonomy…</span>
+      <span className="sr-only">Loading your profile and options…</span>
     </div>
   );
 }
@@ -96,13 +96,13 @@ function PageHeader() {
   return (
     <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
       <div>
-        <p className="eyebrow text-signal-300">Profile builder</p>
+        <p className="eyebrow text-signal-300">Your profile</p>
         <h1 className="balance mt-3 text-3xl font-semibold tracking-[-0.035em] text-white sm:text-[2.15rem]">
-          Tune your academic compass
+          Tell us about yourself
         </h1>
         <p className="pretty mt-2 max-w-2xl text-sm leading-6 text-slate-400">
-          Three independent sections — academic foundation, skills, and interest
-          domains. Save each one when it feels right; nothing changes until you
+          Three sections — your course and goals, your skills, and the topics
+          you like. Save each section separately; nothing changes until you
           press save.
         </p>
       </div>
@@ -451,7 +451,7 @@ export function ProfileBuilder() {
       return;
     }
     if (domainIds.length > MAX_DOMAINS) {
-      setDomainsError(`Select at most ${MAX_DOMAINS} domains.`);
+      setDomainsError(`Select at most ${MAX_DOMAINS} topics.`);
       return;
     }
     setSavingSection("domains");
@@ -466,9 +466,9 @@ export function ProfileBuilder() {
       setSavedDomainsKey(domainSelectionKey(nextDomainIds));
       toast({
         tone: "success",
-        title: "Domains saved",
+        title: "Topics saved",
         description: `${response.domains.length} ${
-          response.domains.length === 1 ? "domain" : "domains"
+          response.domains.length === 1 ? "topic" : "topics"
         } saved to your profile.`,
       });
     } catch (caught) {
@@ -517,9 +517,10 @@ export function ProfileBuilder() {
         <PageHeader />
         <div className="glass-panel rounded-3xl p-6">
           <ErrorPanel
-            title="Taxonomy unavailable"
-            message={`The profile builder needs the canonical taxonomy to render options. ${taxonomy.error}`}
+            title="Profile options couldn't load"
+            message="We couldn't load the lists of branches, skills, and topics for the profile form. Please try again in a moment."
             onRetry={taxonomy.retry}
+            retryLabel="Try again"
           />
         </div>
       </div>

@@ -4,105 +4,104 @@ import {
   ArrowRight,
   Check,
   CircleCheck,
-  Database,
-  Gauge,
-  Radar,
+  Clock,
+  Code,
+  Compass,
+  Layers,
   Route,
+  Search,
   ShieldCheck,
   Sparkles,
-  Telescope,
 } from "lucide-react";
 
 import { LandingActions } from "@/components/landing-actions";
+import { NlSearchBox } from "@/components/nl-search-box";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
-import { SystemStatus } from "@/components/system-status";
 import { TaxonomyOrbit } from "@/components/taxonomy-orbit";
-import { buttonClasses } from "@/components/ui/button";
+import { EXAMPLE_SEARCH_SENTENCE } from "@/lib/nl-search";
 
 export const metadata: Metadata = {
   title: "ProjectScout — Find the project that fits where you're headed",
   description:
-    "ProjectScout helps students choose academic projects with a precise profile, verified sources, explainable matches, and evidence-grounded roadmaps.",
+    "Describe the project you want in your own words. ProjectScout searches GitHub, arXiv, and Hugging Face, matches real projects to your skills and goals, and explains why each one fits.",
 };
 
-const LIVE_NOW = [
-  "Account security with cookie sessions",
-  "Academic profile builder",
-  "Verified source connectors",
-  "Ranked search & comparisons",
-  "Gap analysis & learning roadmaps",
-  "Live workspace dashboard",
+const HERO_POINTS = [
+  "Real projects from GitHub, arXiv, and Hugging Face",
+  "Matched to your course, skills, time, and goals",
+  "Every result explains why it fits you",
 ];
 
 const PRINCIPLES = [
   {
     index: "01",
-    kicker: "Provenance",
-    title: "Every source stays real.",
-    body: "Projects trace back to retrieved records from GitHub, arXiv, and Hugging Face—with attribution, source URLs, and retrieved_at preserved. If it was not retrieved, it is not shown.",
+    kicker: "Real sources",
+    title: "Every project links back to where it came from.",
+    body: "We show projects, papers, and datasets pulled from GitHub, arXiv, and Hugging Face. Every link opens the original page. Nothing is made up.",
     icon: ShieldCheck,
     tone: "mint",
-    tag: "Non-negotiable",
+    tag: "Original links",
   },
   {
     index: "02",
-    kicker: "Explainability",
-    title: "Every match explains itself.",
-    body: "Rankings combine transparent weighted signals—semantic similarity, academic fit, constraints, freshness—into deterministic reasons you can inspect, not a black-box guess.",
-    icon: Gauge,
+    kicker: "Clear matches",
+    title: "Every result tells you why it fits.",
+    body: "Matches are based on your skills, topic, time, and goals. Each result lists the reasons in plain words so you can judge the fit yourself.",
+    icon: Compass,
     tone: "signal",
-    tag: "Deterministic",
+    tag: "Simple reasons",
   },
   {
     index: "03",
-    kicker: "Grounded AI",
-    title: "AI points to evidence, never invented links.",
-    body: "Generated summaries and roadmaps validate against strict schemas and cite stored evidence IDs only. Links are resolved from the database—never written by a model.",
+    kicker: "Optional AI",
+    title: "AI ideas are optional and checked.",
+    body: "When AI is switched on, it suggests improvements based only on the project details we already have. Links always come from the original sources.",
     icon: Sparkles,
     tone: "ember",
-    tag: "Evidence-linked",
+    tag: "Based on stored details",
   },
 ] as const;
 
 const JOURNEY = [
   {
     step: "01",
-    status: "Live now",
-    title: "Map your academic profile",
-    body: "Branch, specialization, skills, interest domains, goals, and real constraints like time, difficulty, and hardware. This becomes the reference point for every ranked match.",
-    phase: "Phase 3",
-    icon: Radar,
-    cta: { href: "/register", label: "Create your profile" },
+    title: "Describe what you want",
+    body: "Type a sentence like “I’m a CSE student. I know Python and want an intermediate AI project related to healthcare, software-only.”",
+    icon: Search,
+    cta: { href: "/workspace/search", label: "Try a search" },
   },
   {
     step: "02",
-    status: "Live now",
-    title: "Turn on verified sources",
-    body: "Connectors for GitHub, arXiv, and Hugging Face ingest real projects, papers, and datasets with caching, provenance, and deduplication.",
-    phase: "Phase 4",
-    icon: Database,
-    cta: { href: "/workspace", label: "Open workspace" },
+    title: "We search live sources",
+    body: "ProjectScout searches GitHub, arXiv, and Hugging Face, then shows ranked projects with a short explanation of why each one matches you.",
+    icon: Layers,
+    cta: { href: "/workspace/search", label: "Find projects" },
   },
   {
     step: "03",
-    status: "Live now",
-    title: "Search and explain matches",
-    body: "Hybrid semantic and keyword retrieval finds candidates, transparent weighted scoring explains each fit, and comparison matrices weigh shortlisted options side by side.",
-    phase: "Phases 5-6",
-    icon: Telescope,
-    cta: { href: "/workspace/search", label: "Search projects" },
+    title: "Compare and save your shortlist",
+    body: "Open any project to see what it does, the technologies used, the estimated difficulty and time, and links to related papers or datasets. Save the ones you like and compare them side by side.",
+    icon: CircleCheck,
+    cta: { href: "/workspace/saved", label: "Open saved projects" },
   },
   {
     step: "04",
-    status: "Live now",
-    title: "Plan the build",
-    body: "See the gap between where you are and what a project needs, then generate an evidence-grounded learning roadmap you can actually follow.",
-    phase: "Phases 7-8",
+    title: "Plan what to learn next",
+    body: "See which skills you already have and which ones a project needs. Get a step-by-step learning roadmap with estimated time based on your weekly hours.",
     icon: Route,
-    cta: { href: "/workspace/roadmaps", label: "Open roadmaps" },
+    cta: { href: "/workspace/roadmaps", label: "Open learning plans" },
   },
 ] as const;
+
+const EXAMPLE_CHIPS = [
+  { label: "Branch", value: "CSE" },
+  { label: "Skills", value: "Python" },
+  { label: "Difficulty", value: "Intermediate" },
+  { label: "Topic", value: "AI" },
+  { label: "Topic", value: "Healthcare" },
+  { label: "Hardware", value: "Software-only" },
+];
 
 const TONE_STYLES = {
   mint: {
@@ -124,7 +123,10 @@ const TONE_STYLES = {
 
 function HeroBackdrop() {
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
+    >
       <div className="bg-grid absolute inset-0 opacity-70 [mask-image:radial-gradient(75%_65%_at_50%_25%,black,transparent)]" />
       <div className="absolute -top-48 left-[8%] size-[34rem] rounded-full bg-signal-400/[0.1] blur-[110px]" />
       <div className="absolute -top-32 right-[4%] size-[30rem] rounded-full bg-orbit-500/[0.13] blur-[110px]" />
@@ -145,8 +147,71 @@ function HeroBackdrop() {
           strokeDasharray="3 12"
         />
         <circle cx="140" cy="210" r="310" stroke="#75e8f7" strokeOpacity="0.05" />
-        <path d="M0 760C330 680 600 840 960 700s480-160 480-160" stroke="#75e8f7" strokeOpacity="0.06" />
+        <path
+          d="M0 760C330 680 600 840 960 700s480-160 480-160"
+          stroke="#75e8f7"
+          strokeOpacity="0.06"
+        />
       </svg>
+    </div>
+  );
+}
+
+function ExampleIntentCard() {
+  return (
+    <div className="glass-panel relative overflow-hidden rounded-[2rem] p-5 sm:p-6">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 -right-16 size-64 rounded-full bg-signal-400/[0.1] blur-3xl"
+      />
+      <div className="relative">
+        <p className="eyebrow text-signal-300">Example</p>
+        <p className="mt-3 text-sm leading-6 text-slate-200">
+          “{EXAMPLE_SEARCH_SENTENCE}”
+        </p>
+        <div className="mt-5 border-t border-white/[0.07] pt-4">
+          <p className="text-[11px] font-medium tracking-wide text-slate-400 uppercase">
+            We pick out these details
+          </p>
+          <ul className="mt-3 flex flex-wrap gap-2">
+            {EXAMPLE_CHIPS.map((chip) => (
+              <li
+                key={`${chip.label}-${chip.value}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-signal-300/25 bg-signal-300/[0.08] py-1 pr-2.5 pl-2 text-[11px]"
+              >
+                <span className="text-slate-400">{chip.label}</span>
+                <span className="font-medium text-signal-100">
+                  {chip.value}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs leading-5 text-slate-500">
+            You can remove or change any of these before searching.
+          </p>
+        </div>
+        <ul className="mt-5 grid gap-2.5 border-t border-white/[0.07] pt-4 text-[13px] text-slate-300 sm:grid-cols-2">
+          <li className="flex items-center gap-2">
+            <Code aria-hidden="true" className="size-3.5 text-signal-300" />
+            Technologies listed
+          </li>
+          <li className="flex items-center gap-2">
+            <Clock aria-hidden="true" className="size-3.5 text-orbit-300" />
+            Difficulty and time estimate
+          </li>
+          <li className="flex items-center gap-2">
+            <ShieldCheck
+              aria-hidden="true"
+              className="size-3.5 text-mint-300"
+            />
+            Links to sources and papers
+          </li>
+          <li className="flex items-center gap-2">
+            <Sparkles aria-hidden="true" className="size-3.5 text-ember-300" />
+            Optional ideas to improve it
+          </li>
+        </ul>
+      </div>
     </div>
   );
 }
@@ -168,36 +233,34 @@ export default function HomePage() {
           <HeroBackdrop />
           <div className="mx-auto grid w-full max-w-7xl items-center gap-12 px-5 pt-12 pb-16 sm:px-8 lg:grid-cols-[1.02fr_0.98fr] lg:gap-14 lg:pt-20 lg:pb-24 xl:gap-16">
             <div className="relative z-10">
-              <div className="inline-flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-full border border-white/10 bg-white/[0.035] py-1.5 pr-3.5 pl-2 font-mono text-[10px] tracking-[0.13em] text-slate-300 uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md sm:text-[11px]">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-mint-400/25 bg-mint-400/[0.09] px-2 py-0.5 text-mint-300">
-                  <span className="relative flex size-1.5">
-                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-mint-400 opacity-70" />
-                    <span className="relative inline-flex size-1.5 rounded-full bg-mint-400" />
-                  </span>
-                  Workspace live
-                </span>
-                <span>Phase 11 of 11</span>
-              </div>
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.035] px-3 py-1.5 text-[11px] font-medium text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md">
+                <span className="size-1.5 rounded-full bg-mint-300" />
+                Real projects from GitHub, arXiv, and Hugging Face
+              </span>
 
-              <h1 className="balance mt-7 text-[2.65rem] leading-[1.02] font-semibold tracking-[-0.045em] text-white sm:text-6xl xl:text-[4.4rem]">
+              <h1 className="balance mt-6 text-[2.65rem] leading-[1.02] font-semibold tracking-[-0.045em] text-white sm:text-6xl xl:text-[4.25rem]">
                 Find the project that fits{" "}
                 <span className="text-gradient">where you&apos;re headed.</span>
               </h1>
 
               <p className="pretty mt-6 max-w-xl text-base leading-7 text-slate-300 sm:text-[17px] sm:leading-8">
-                ProjectScout turns scattered academic ideas into a clear next
-                step—starting with a precise profile, then verified sources and
-                explainable ranked search, toward evidence-grounded roadmaps.
+                Tell us what you study, what you know, and what kind of project
+                you want. We search live sources, match real projects to your
+                words, and explain why each one fits.
               </p>
 
-              <div className="mt-8">
+              <div className="mt-7">
+                <NlSearchBox />
+              </div>
+
+              <div className="mt-6">
                 <LandingActions />
               </div>
 
-              <ul className="mt-8 flex flex-wrap gap-x-5 gap-y-2.5 text-[13px] text-slate-400">
-                {LIVE_NOW.map((item) => (
+              <ul className="mt-7 flex flex-wrap gap-x-5 gap-y-2.5 text-[13px] text-slate-400">
+                {HERO_POINTS.map((item) => (
                   <li key={item} className="flex items-center gap-2">
-                    <span className="grid size-4 place-items-center rounded-full border border-mint-400/25 bg-mint-400/10 text-mint-300">
+                    <span className="grid size-4 shrink-0 place-items-center rounded-full border border-mint-400/25 bg-mint-400/10 text-mint-300">
                       <Check aria-hidden="true" className="size-2.5" />
                     </span>
                     {item}
@@ -211,31 +274,31 @@ export default function HomePage() {
                 aria-hidden="true"
                 className="absolute -inset-6 -z-10 rounded-[2.75rem] bg-gradient-to-br from-signal-400/10 via-transparent to-orbit-500/10 blur-2xl"
               />
-              <TaxonomyOrbit />
+              <ExampleIntentCard />
             </div>
           </div>
         </section>
 
-        {/* Provenance rule */}
+        {/* Plain promise band */}
         <section
-          aria-label="Separation of data types"
+          aria-label="What you can expect"
           className="border-y border-white/[0.065] bg-ink-950/45"
         >
           <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-5 py-5 sm:px-8 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-start gap-3 lg:items-center">
               <p className="eyebrow shrink-0 pt-0.5 text-signal-300 lg:pt-0">
-                One rule above all
+                One simple rule
               </p>
               <p className="max-w-xl text-[13px] leading-5 text-slate-400">
-                Source facts, heuristic scores, and AI guidance stay separate—so
-                you always know what came from where.
+                Real source details, our match reasons, and optional AI ideas
+                are always shown separately, so you know what came from where.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               {[
-                { label: "Source facts", dot: "bg-mint-400" },
-                { label: "Deterministic scores", dot: "bg-signal-300" },
-                { label: "AI guidance", dot: "bg-ember-300" },
+                { label: "From the source", dot: "bg-mint-400" },
+                { label: "Why it matches", dot: "bg-signal-300" },
+                { label: "AI ideas", dot: "bg-ember-300" },
               ].map((item) => (
                 <span
                   key={item.label}
@@ -252,22 +315,52 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* Branches & topics (real anchor target for /#taxonomy) */}
+        <section
+          id="taxonomy"
+          className="relative scroll-mt-24 py-20 sm:py-28"
+        >
+          <div className="mx-auto w-full max-w-7xl px-5 sm:px-8">
+            <div className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:items-center lg:gap-14">
+              <div>
+                <p className="eyebrow text-signal-300">Branches &amp; topics</p>
+                <h2 className="balance mt-4 text-3xl font-semibold tracking-[-0.035em] text-white sm:text-4xl lg:leading-[1.1]">
+                  Explore by your branch and the topics you care about.
+                </h2>
+                <p className="pretty mt-5 max-w-md text-[15px] leading-7 text-slate-400">
+                  ProjectScout covers many branches, specialisations, topics,
+                  skills, and project types. Pick a branch to see the tracks and
+                  topics it connects to.
+                </p>
+                <div className="mt-7">
+                  <LandingActions compact />
+                </div>
+              </div>
+              <div>
+                <TaxonomyOrbit />
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* Principles */}
-        <section id="principles" className="relative scroll-mt-24 py-20 sm:py-28">
+        <section
+          id="principles"
+          className="relative scroll-mt-24 border-t border-white/[0.065] py-20 sm:py-28"
+        >
           <div className="mx-auto w-full max-w-7xl px-5 sm:px-8">
             <div className="grid gap-6 lg:grid-cols-[0.9fr_1.1fr] lg:items-end">
               <div>
                 <p className="eyebrow text-signal-300">Why ProjectScout</p>
                 <h2 className="balance mt-4 text-3xl font-semibold tracking-[-0.035em] text-white sm:text-4xl lg:text-[2.75rem] lg:leading-[1.08]">
                   Built so you can{" "}
-                  <span className="text-gradient-mint">trust the signal.</span>
+                  <span className="text-gradient-mint">trust what you see.</span>
                 </h2>
               </div>
               <p className="pretty max-w-xl text-[15px] leading-7 text-slate-400 lg:justify-self-end">
-                Generic search gives you tabs. A generic chatbot gives you
-                confident guesses. ProjectScout is designed around a stricter
-                contract: real provenance, visible reasoning, and zero invented
-                sources.
+                Generic search gives you endless tabs. A chatbot gives you
+                confident guesses. ProjectScout shows you real projects, explains
+                each match in plain words, and never invents links or sources.
               </p>
             </div>
 
@@ -290,8 +383,8 @@ export default function HomePage() {
                       >
                         <Icon aria-hidden="true" className="size-5" />
                       </span>
-                      <span className="font-mono text-[11px] tracking-[0.16em] text-slate-500">
-                        {principle.index} / {principle.kicker.toUpperCase()}
+                      <span className="text-[11px] font-medium tracking-[0.12em] text-slate-500 uppercase">
+                        {principle.index} · {principle.kicker}
                       </span>
                     </div>
                     <h3 className="relative mt-7 text-xl font-semibold tracking-[-0.025em] text-white">
@@ -303,7 +396,7 @@ export default function HomePage() {
                     <div className="relative mt-6 pt-5">
                       <div className="hairline absolute inset-x-0 top-0 opacity-50" />
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-[0.1em] uppercase ${tone.chip}`}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium tracking-[0.08em] uppercase ${tone.chip}`}
                       >
                         <CircleCheck aria-hidden="true" className="size-3" />
                         {principle.tag}
@@ -316,7 +409,7 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* Journey */}
+        {/* How it works */}
         <section id="journey" className="relative scroll-mt-24 pb-20 sm:pb-28">
           <div className="mx-auto w-full max-w-7xl px-5 sm:px-8">
             <div className="glass-panel relative overflow-hidden rounded-[2.25rem] p-6 sm:p-10 lg:p-12">
@@ -335,47 +428,14 @@ export default function HomePage() {
 
               <div className="relative grid gap-10 lg:grid-cols-[0.82fr_1.18fr] lg:gap-14">
                 <div className="lg:sticky lg:top-28 lg:self-start">
-                  <p className="eyebrow text-signal-300">The journey</p>
+                  <p className="eyebrow text-signal-300">How it works</p>
                   <h2 className="balance mt-4 text-3xl font-semibold tracking-[-0.035em] text-white sm:text-4xl lg:leading-[1.1]">
-                    From scattered ideas to a project you can defend.
+                    From a vague idea to a project you can defend.
                   </h2>
                   <p className="pretty mt-5 max-w-md text-[15px] leading-7 text-slate-400">
-                    Each phase unlocks a real capability—no placeholder results,
-                    no mock projects. All eleven phases are now live.
+                    Four simple steps, with real projects and clear reasons at
+                    every stage.
                   </p>
-
-                  <div className="mt-8 rounded-2xl border border-white/[0.08] bg-ink-950/50 p-4">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-200">Delivery roadmap</span>
-                      <span className="font-mono text-[11px] text-signal-300">11 / 11 shipped</span>
-                    </div>
-                    <div
-                      className="mt-3 grid grid-cols-11 gap-1.5"
-                      role="img"
-                      aria-label="11 of 11 phases shipped"
-                    >
-                      {Array.from({ length: 11 }, (_, index) => (
-                        <span
-                          key={index}
-                          className="h-1.5 rounded-full bg-gradient-to-r from-signal-300 to-mint-300 shadow-[0_0_12px_rgba(56,212,238,0.45)]"
-                        />
-                      ))}
-                    </div>
-                    <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
-                      <span>01 Foundation</span>
-                      <span>02 Backend</span>
-                      <span>03 Workspace</span>
-                      <span>04 Ingestion</span>
-                      <span>05 Search</span>
-                      <span>06 Compare &amp; save</span>
-                      <span>07 Roadmaps</span>
-                      <span>08 Dashboard</span>
-                      <span>09 Evaluation</span>
-                      <span>10 Deployment</span>
-                      <span>11 Case study</span>
-                    </div>
-                  </div>
-
                   <div className="mt-7">
                     <LandingActions compact />
                   </div>
@@ -398,19 +458,10 @@ export default function HomePage() {
                             <Icon aria-hidden="true" className="size-5" />
                           </span>
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-[10px] tracking-[0.16em] text-slate-500">
-                                STEP {item.step}
-                              </span>
-                              <span className="inline-flex items-center gap-1.5 rounded-full border border-mint-400/30 bg-mint-400/10 px-2.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.1em] text-mint-300 uppercase">
-                                <span className="relative flex size-1.5">
-                                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-mint-400 opacity-70" />
-                                  <span className="relative inline-flex size-1.5 rounded-full bg-mint-400" />
-                                </span>
-                                {item.status} · {item.phase}
-                              </span>
-                            </div>
-                            <h3 className="mt-2.5 text-lg font-semibold tracking-[-0.02em] text-white">
+                            <span className="text-[11px] font-medium tracking-[0.12em] text-slate-500 uppercase">
+                              Step {item.step}
+                            </span>
+                            <h3 className="mt-1.5 text-lg font-semibold tracking-[-0.02em] text-white">
                               {item.title}
                             </h3>
                             <p className="mt-2 text-sm leading-6 text-slate-400">
@@ -421,7 +472,10 @@ export default function HomePage() {
                               className="mt-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-signal-200 transition hover:text-white"
                             >
                               {item.cta.label}
-                              <ArrowRight aria-hidden="true" className="size-3.5" />
+                              <ArrowRight
+                                aria-hidden="true"
+                                className="size-3.5"
+                              />
                             </Link>
                           </div>
                         </div>
@@ -431,33 +485,6 @@ export default function HomePage() {
                 </ol>
               </div>
             </div>
-          </div>
-        </section>
-
-        {/* Live status */}
-        <section id="status" className="relative scroll-mt-24 pb-20 sm:pb-28">
-          <div className="mx-auto grid w-full max-w-7xl gap-8 px-5 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:gap-12">
-            <div>
-              <p className="eyebrow text-signal-300">No black boxes</p>
-              <h2 className="balance mt-4 text-3xl font-semibold tracking-[-0.035em] text-white sm:text-4xl">
-                Even the status panel is live.
-              </h2>
-              <p className="pretty mt-5 max-w-md text-[15px] leading-7 text-slate-400">
-                This page calls the same-origin API proxy in real time. You can
-                watch the web app, FastAPI process, and PostgreSQL + pgvector
-                readiness for yourself.
-              </p>
-              <div className="mt-7 flex flex-wrap gap-2.5">
-                <Link
-                  href="/register"
-                  className={buttonClasses({ variant: "secondary", size: "md" })}
-                >
-                  Create your profile
-                  <ArrowRight aria-hidden="true" className="size-4" />
-                </Link>
-              </div>
-            </div>
-            <SystemStatus />
           </div>
         </section>
 
@@ -479,7 +506,13 @@ export default function HomePage() {
                 fill="none"
                 className="pointer-events-none absolute top-1/2 left-1/2 h-[300px] w-[600px] max-w-none -translate-x-1/2 -translate-y-1/2 opacity-50"
               >
-                <circle cx="300" cy="150" r="94" stroke="#75e8f7" strokeOpacity="0.14" />
+                <circle
+                  cx="300"
+                  cy="150"
+                  r="94"
+                  stroke="#75e8f7"
+                  strokeOpacity="0.14"
+                />
                 <circle
                   cx="300"
                   cy="150"
@@ -488,24 +521,32 @@ export default function HomePage() {
                   strokeOpacity="0.08"
                   strokeDasharray="2 8"
                 />
-                <circle cx="300" cy="150" r="190" stroke="#b4bdfc" strokeOpacity="0.08" />
+                <circle
+                  cx="300"
+                  cy="150"
+                  r="190"
+                  stroke="#b4bdfc"
+                  strokeOpacity="0.08"
+                />
               </svg>
 
               <div className="relative mx-auto max-w-2xl">
-                <p className="eyebrow text-signal-300">Start with a clearer signal</p>
+                <p className="eyebrow text-signal-300">
+                  Start with a clearer idea
+                </p>
                 <h2 className="balance mt-4 text-3xl font-semibold tracking-[-0.04em] text-white sm:text-5xl sm:leading-[1.06]">
                   Your next project deserves{" "}
                   <span className="text-gradient">a better starting point.</span>
                 </h2>
                 <p className="pretty mx-auto mt-5 max-w-xl text-[15px] leading-7 text-slate-300">
-                  Create your account, map your academic profile, and be ready
-                  the moment verified project discovery switches on.
+                  Create an account, describe what you want to build, and search
+                  real projects from GitHub, arXiv, and Hugging Face in minutes.
                 </p>
                 <div className="mt-8 flex justify-center">
                   <LandingActions />
                 </div>
                 <p className="mt-5 text-xs text-slate-500">
-                  Every profile field stays editable. No credit card required.
+                  Every profile detail stays editable. No credit card required.
                 </p>
               </div>
             </div>

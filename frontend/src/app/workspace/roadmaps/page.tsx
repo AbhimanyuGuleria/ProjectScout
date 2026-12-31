@@ -5,9 +5,9 @@ import { Skeleton } from "@/components/ui/spinner";
 import { RoadmapsView } from "@/components/workspace/roadmaps-view";
 
 export const metadata: Metadata = {
-  title: "Gap analysis & roadmaps",
+  title: "Learning gaps & roadmaps",
   description:
-    "Inspect profile-to-project gap analysis reports and ordered evidence-grounded learning roadmaps.",
+    "See what you need to learn for a project and follow a step-by-step learning plan.",
 };
 
 export default function RoadmapsPage() {

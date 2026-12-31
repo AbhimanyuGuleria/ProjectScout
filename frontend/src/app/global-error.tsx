@@ -23,12 +23,11 @@ export default function GlobalError({
         <main className="glass-panel w-full max-w-lg rounded-[2rem] p-7 sm:p-9">
           <p className="eyebrow text-rose-300">ProjectScout</p>
           <h1 className="mt-3 text-2xl font-semibold tracking-[-0.03em] text-white">
-            The application hit an unexpected error.
+            Something went wrong.
           </h1>
           <p className="mt-3 text-sm leading-6.5 text-slate-400">
-            The root layout could not render. Reload the application to try
-            again. If you were saving a profile, verify the saved state once the
-            workspace loads.
+            ProjectScout couldn&apos;t load this page. Try again — if you were
+            saving something, check it once the page opens.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
             <button
@@ -42,7 +41,7 @@ export default function GlobalError({
               href="/"
               className="inline-flex h-10 items-center justify-center rounded-full border border-white/12 bg-white/[0.055] px-4 text-sm font-medium text-white"
             >
-              Reload ProjectScout
+              Go to the home page
             </Link>
           </div>
         </main>

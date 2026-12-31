@@ -87,11 +87,11 @@ export function RoadmapsView() {
           setReportDetail(null);
         }
       }
-      toast({ tone: "success", title: "Gap report deleted" });
+      toast({ tone: "success", title: "Learning gap report removed" });
     } catch (caught) {
       toast({
         tone: "error",
-        title: "Could not delete gap report",
+        title: "Could not remove the learning gap report",
         description: describeError(caught),
       });
     } finally {
@@ -204,14 +204,14 @@ export function RoadmapsView() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow text-signal-300">Planning</p>
+          <p className="eyebrow text-signal-300">Plan what to learn</p>
           <h1 className="mt-1.5 text-2xl font-semibold tracking-[-0.03em] text-white sm:text-3xl">
-            Gap analysis &amp; roadmaps
+            What to learn &amp; roadmaps
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-400">
-            Evidence-grounded readiness reports and ordered learning milestones.
-            All time ranges are labelled as heuristic estimates and cite stored
-            evidence IDs only.
+            See what you already have, what you still need to learn for a
+            project, and a step-by-step plan to get there. Time ranges are
+            estimates based on your weekly hours.
           </p>
         </div>
         <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] p-1">
@@ -239,7 +239,7 @@ export function RoadmapsView() {
             }}
           >
             <ClipboardList aria-hidden="true" className="size-4" />
-            Gap reports ({reports.length})
+            Learning gaps ({reports.length})
           </Button>
         </div>
       </header>
@@ -248,7 +248,7 @@ export function RoadmapsView() {
         <Skeleton className="h-56 w-full rounded-3xl" />
       ) : error ? (
         <ErrorPanel
-          title="Could not load planning data"
+          title="Could not load your learning plans"
           message={error}
           onRetry={retryList}
         />
@@ -256,8 +256,8 @@ export function RoadmapsView() {
         roadmaps.length === 0 ? (
           <EmptyPanel
             icon={<Route aria-hidden="true" className="size-5" />}
-            title="No roadmaps generated yet"
-            description="Open any project detail page and choose Build roadmap to generate ordered milestones grounded in your profile."
+            title="No learning roadmaps yet"
+            description="Open any project and choose Build learning roadmap to get step-by-step milestones based on your profile."
             action={
               <Link
                 href="/workspace/search"
@@ -309,7 +309,7 @@ export function RoadmapsView() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <p className="eyebrow text-signal-300">
-                        Deterministic roadmap
+                        Your learning roadmap
                       </p>
                       <h2 className="mt-1 text-xl font-semibold text-white">
                         <Link
@@ -323,8 +323,8 @@ export function RoadmapsView() {
                         {roadmapDetail.content.summary}
                       </p>
                     </div>
-                    <span className="rounded-full border border-ember-300/25 bg-ember-300/[0.08] px-3 py-1 font-mono text-[10px] tracking-[0.08em] text-ember-300 uppercase">
-                      Heuristic estimates
+                    <span className="rounded-full border border-ember-300/25 bg-ember-300/[0.08] px-3 py-1 text-[10px] font-medium tracking-[0.08em] text-ember-300 uppercase">
+                      Time estimates
                     </span>
                     <Button
                       variant="ghost"
@@ -364,25 +364,35 @@ export function RoadmapsView() {
                     ))}
                   </ol>
 
-                  {roadmapDetail.evidence.length > 0 ? (
-                    <div className="mt-5 flex flex-wrap gap-1.5">
-                      {roadmapDetail.evidence.map((ev) => {
-                        const url = ev.source_url
-                          ? safeExternalUrl(ev.source_url)
-                          : null;
-                        return url ? (
-                          <a
-                            key={ev.id}
-                            href={url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-full border border-signal-300/25 bg-signal-300/[0.07] px-2.5 py-1 font-mono text-[10px] text-signal-200 hover:bg-signal-300/[0.14]"
-                          >
-                            {ev.label}
-                            <ExternalLink aria-hidden="true" className="size-3" />
-                          </a>
-                        ) : null;
-                      })}
+                  {roadmapDetail.evidence.some((ev) =>
+                    safeExternalUrl(ev.source_url ?? ""),
+                  ) ? (
+                    <div className="mt-5 border-t border-white/[0.07] pt-4">
+                      <p className="text-[11px] font-medium tracking-wide text-slate-500 uppercase">
+                        Where this came from
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {roadmapDetail.evidence.map((ev) => {
+                          const url = ev.source_url
+                            ? safeExternalUrl(ev.source_url)
+                            : null;
+                          return url ? (
+                            <a
+                              key={ev.id}
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-full border border-signal-300/25 bg-signal-300/[0.07] px-2.5 py-1 text-[10px] text-signal-200 hover:bg-signal-300/[0.14]"
+                            >
+                              {ev.label}
+                              <ExternalLink
+                                aria-hidden="true"
+                                className="size-3"
+                              />
+                            </a>
+                          ) : null;
+                        })}
+                      </div>
                     </div>
                   ) : null}
                 </section>
@@ -393,8 +403,8 @@ export function RoadmapsView() {
       ) : reports.length === 0 ? (
         <EmptyPanel
           icon={<ClipboardList aria-hidden="true" className="size-5" />}
-          title="No gap analysis reports yet"
-          description="Open any project detail page and choose Analyze gaps to compare its requirements against your saved skills and constraints."
+          title="No learning gap reports yet"
+          description="Open any project and choose What do I need to learn? to compare its skills and tools with your profile."
           action={
             <Link
               href="/workspace/search"
@@ -427,8 +437,10 @@ export function RoadmapsView() {
                   {item.project_title}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  {item.matched_count} matched · {item.missing_count} missing ·{" "}
-                  {item.uncertain_count} uncertain
+                  {item.matched_count} you have · {item.missing_count} to learn
+                  {item.uncertain_count > 0
+                    ? ` · ${item.uncertain_count} unsure`
+                    : ""}
                 </p>
                 <p className="mt-2 font-mono text-[10px] text-slate-500 uppercase">
                   {formatDateTime(item.created_at)}
@@ -443,7 +455,9 @@ export function RoadmapsView() {
               <section className="glass-panel rounded-3xl p-6">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="eyebrow text-signal-300">Deterministic report</p>
+                    <p className="eyebrow text-signal-300">
+                      What you need to learn
+                    </p>
                     <h2 className="mt-1 text-xl font-semibold text-white">
                       <Link
                         href={`/workspace/projects/${reportDetail.project_id}`}
@@ -458,7 +472,7 @@ export function RoadmapsView() {
                     size="sm"
                     loading={deletingId === reportDetail.id}
                     onClick={() => void handleDeleteReport(reportDetail.id)}
-                    aria-label="Delete gap report"
+                    aria-label="Delete learning gap report"
                   >
                     <Trash2 aria-hidden="true" className="size-4 text-rose-300" />
                   </Button>
@@ -494,11 +508,19 @@ export function RoadmapsView() {
                           <span className="text-sm font-medium text-white">
                             {gap.name}
                           </span>
-                          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[9px] text-slate-400 uppercase">
-                            {gap.kind}
+                          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[9px] font-medium text-slate-400">
+                            {gap.kind === "skill"
+                              ? "Skill"
+                              : gap.kind === "domain"
+                                ? "Topic"
+                                : "Requirement"}
                           </span>
-                          <span className="font-mono text-[10px] text-slate-400 uppercase">
-                            {gap.status}
+                          <span className="text-[10px] font-medium text-slate-400">
+                            {gap.status === "matched"
+                              ? "You already have this"
+                              : gap.status === "missing"
+                                ? "You need to learn this"
+                                : "Not sure yet"}
                           </span>
                         </div>
                         <p className="mt-1 text-xs leading-5 text-slate-400">
@@ -511,8 +533,12 @@ export function RoadmapsView() {
 
                 {reportDetail.content.evidence_gaps.length > 0 ? (
                   <div className="mt-5 rounded-2xl border border-ember-300/20 bg-ember-300/[0.06] p-4">
-                    <p className="font-mono text-[10px] tracking-[0.12em] text-ember-300 uppercase">
-                      Evidence gaps
+                    <p className="text-[11px] font-medium tracking-wide text-ember-300 uppercase">
+                      Missing information
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-ember-100/80">
+                      We couldn&apos;t confirm these details from the stored
+                      project information.
                     </p>
                     <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-ember-100/80">
                       {reportDetail.content.evidence_gaps.map((note) => (

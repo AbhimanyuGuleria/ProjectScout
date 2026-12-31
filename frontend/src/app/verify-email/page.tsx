@@ -6,8 +6,7 @@ import { VerifyEmailForm } from "@/components/auth/verify-email-form";
 
 export const metadata: Metadata = {
   title: "Verify email",
-  description:
-    "Verify your ProjectScout email address with a single-use verification token.",
+  description: "Confirm your email address for your ProjectScout account.",
 };
 
 export default function VerifyEmailPage() {

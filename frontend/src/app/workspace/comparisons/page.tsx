@@ -7,7 +7,7 @@ import { ComparisonsView } from "@/components/workspace/comparisons-view";
 export const metadata: Metadata = {
   title: "Project comparisons",
   description:
-    "Deterministic side-by-side comparison matrices with optional evidence-grounded AI summaries.",
+    "Compare saved projects side by side, with an optional AI summary when AI is available.",
 };
 
 export default function ComparisonsPage() {

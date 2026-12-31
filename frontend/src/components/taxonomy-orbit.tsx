@@ -50,7 +50,7 @@ function OrbitSkeleton() {
         ))}
       </div>
       <span className="sr-only" role="status">
-        Loading live taxonomy
+        Loading branches and topics
       </span>
     </div>
   );
@@ -72,17 +72,20 @@ export function TaxonomyOrbit() {
             <Orbit aria-hidden="true" className="size-4 text-signal-300" />
           </span>
           <div>
-            <p className="text-sm font-semibold text-white">Live taxonomy orbit</p>
-            <p className="font-mono text-[10px] tracking-[0.12em] text-slate-500 uppercase">
-              GET /api/v1/taxonomies
+            <p className="text-sm font-semibold text-white">
+              Branches &amp; topics
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Explore branches, tracks, and topics
             </p>
           </div>
         </div>
         <ErrorPanel
           className="mt-6"
-          title="Taxonomy unavailable"
-          message={taxonomy.error}
+          title="Branches and topics couldn't load"
+          message="Please try again in a moment."
           onRetry={taxonomy.retry}
+          retryLabel="Try again"
         />
       </div>
     );
@@ -95,9 +98,10 @@ export function TaxonomyOrbit() {
     return (
       <div className="glass-panel rounded-[2rem] p-6">
         <ErrorPanel
-          title="Taxonomy has no branches yet"
-          message="Run the taxonomy seed against the backend database, then refresh this panel."
+          title="No branches to show yet"
+          message="The list of branches and topics is empty right now. Please try again later."
           onRetry={taxonomy.retry}
+          retryLabel="Try again"
         />
       </div>
     );
@@ -132,18 +136,17 @@ export function TaxonomyOrbit() {
             <Orbit aria-hidden="true" className="size-4" />
           </span>
           <div>
-            <p className="text-sm font-semibold text-white">Live taxonomy orbit</p>
-            <p className="font-mono text-[10px] tracking-[0.12em] text-slate-500 uppercase">
-              /api/v1/taxonomies · SELECT A BRANCH
+            <p className="text-sm font-semibold text-white">
+              Branches &amp; topics
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Select a branch to see its tracks and topics
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-mint-400/25 bg-mint-400/[0.08] px-2.5 py-1 font-mono text-[10px] font-medium tracking-[0.12em] text-mint-300 uppercase">
-          <span className="relative flex size-1.5">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-mint-400 opacity-70" />
-            <span className="relative inline-flex size-1.5 rounded-full bg-mint-400" />
-          </span>
-          Live data
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-mint-400/25 bg-mint-400/[0.08] px-2.5 py-1 text-[10px] font-medium text-mint-300">
+          <span className="size-1.5 rounded-full bg-mint-400" />
+          Updated list
         </span>
       </div>
 
@@ -232,8 +235,8 @@ export function TaxonomyOrbit() {
               {branchShortLabel(selected.slug, selected.name)}
             </span>
             <span className="mt-1.5 max-w-24 text-[10px] leading-3.5 text-slate-400">
-              {selected.specializations.length} tracks · {selected.domains.length}{" "}
-              domains
+              {selected.specializations.length} tracks ·{" "}
+              {selected.domains.length} topics
             </span>
           </div>
         </div>
@@ -282,19 +285,18 @@ export function TaxonomyOrbit() {
             </h3>
             <p className="mt-1.5 text-sm leading-6 text-slate-400">
               {selected.description ??
-                "Canonical branch in the ProjectScout taxonomy."}
+                "This branch is part of the ProjectScout branch list. Pick topics in your profile to get better project matches."}
             </p>
           </div>
-          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] tracking-[0.1em] text-slate-300 uppercase">
-            {String(selectedIndex + 1).padStart(2, "0")} /{" "}
-            {String(nodeCount).padStart(2, "0")}
+          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] text-slate-300">
+            {selectedIndex + 1} of {nodeCount}
           </span>
         </div>
 
         <div className="mt-4 grid gap-4 sm:grid-cols-[1.15fr_1fr]">
           <div className="rounded-2xl border border-white/[0.07] bg-ink-950/45 p-3.5">
             <p className="eyebrow text-slate-500">
-              Specializations · {selected.specializations.length}
+              Tracks · {selected.specializations.length}
             </p>
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {selected.specializations.map((item) => (
@@ -309,11 +311,11 @@ export function TaxonomyOrbit() {
           </div>
           <div className="rounded-2xl border border-white/[0.07] bg-ink-950/45 p-3.5">
             <p className="eyebrow text-slate-500">
-              Related domains · {selected.domains.length}
+              Related topics · {selected.domains.length}
             </p>
             <div
               role="group"
-              aria-label={`Related domains for ${selected.name}`}
+              aria-label={`Related topics for ${selected.name}`}
               tabIndex={0}
               className="scroll-slim mt-2.5 flex max-h-[6.25rem] flex-wrap gap-1.5 overflow-y-auto rounded-md pr-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-300"
             >
@@ -330,27 +332,26 @@ export function TaxonomyOrbit() {
         </div>
       </div>
 
-      {/* Live totals */}
+      {/* Totals */}
       <div className="relative mt-5 grid grid-cols-4 gap-2 border-t border-white/[0.07] pt-4">
         {[
           { value: branches.length, label: "Branches" },
           { value: totalSpecializations, label: "Tracks" },
-          { value: domains.length, label: "Domains" },
+          { value: domains.length, label: "Topics" },
           { value: skills.length, label: "Skills" },
         ].map((metric) => (
           <div key={metric.label}>
-            <p className="font-mono text-xl font-semibold tracking-tight text-white">
+            <p className="text-xl font-semibold tracking-tight text-white">
               {metric.value}
             </p>
-            <p className="mt-0.5 font-mono text-[9px] tracking-[0.14em] text-slate-500 uppercase sm:text-[10px]">
+            <p className="mt-0.5 text-[10px] text-slate-500 sm:text-[11px]">
               {metric.label}
             </p>
           </div>
         ))}
       </div>
-      <p className="relative mt-3 text-[11px] text-slate-500">
-        {categories.length} project categories are also seeded in the canonical
-        taxonomy. Counts are read live, never hard-coded.
+      <p className="relative mt-3 text-[11px] leading-5 text-slate-500">
+        {categories.length} project types are also included in the list.
       </p>
     </div>
   );

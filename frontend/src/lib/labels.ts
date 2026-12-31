@@ -1,9 +1,7 @@
 import type {
-  ComponentStatus,
   DifficultyLevel,
   DurationBucket,
   HardwareLevel,
-  RetrievalMode,
   SkillProficiency,
   SourceName,
   StudyLevel,
@@ -51,44 +49,6 @@ export const SOURCE_LABELS: Record<SourceName, string> = {
   github: "GitHub",
   arxiv: "arXiv",
   huggingface: "Hugging Face",
-};
-
-export const RETRIEVAL_MODE_LABELS: Record<RetrievalMode, string> = {
-  hybrid: "Hybrid retrieval",
-  keyword_only: "Keyword-only retrieval",
-};
-
-export const COMPONENT_STATUS_LABELS: Record<ComponentStatus, string> = {
-  scored: "Scored",
-  no_preference: "No preference",
-  missing_evidence: "Missing evidence",
-};
-
-/** Ranking component keys follow the backend RANKING_COMPONENT_KEYS order. */
-export const RANKING_COMPONENT_ORDER = [
-  "semantic",
-  "keyword",
-  "branch",
-  "domain",
-  "technology",
-  "difficulty",
-  "duration",
-  "hardware",
-  "project_type",
-  "source_quality",
-] as const;
-
-export const COMPONENT_LABELS: Record<string, string> = {
-  semantic: "Semantic similarity",
-  keyword: "Keyword match",
-  branch: "Academic branch fit",
-  domain: "Domain fit",
-  technology: "Technology fit",
-  difficulty: "Difficulty fit",
-  duration: "Duration fit",
-  hardware: "Hardware fit",
-  project_type: "Project type fit",
-  source_quality: "Source quality & freshness",
 };
 
 /** Short node labels for the eight seeded branches; unknown slugs fall back to initials. */

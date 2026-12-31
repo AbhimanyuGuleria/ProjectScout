@@ -4,12 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
-  AlertTriangle,
+  AlertCircle,
   ArrowRight,
+  LoaderCircle,
   RotateCcw,
   Search,
-  ShieldCheck,
-  Sparkles,
   Telescope,
   X,
 } from "lucide-react";
@@ -26,49 +25,66 @@ import {
   validationIssues,
 } from "@/lib/api";
 import {
-  COMPONENT_LABELS,
-  formatDateTime,
-  RANKING_COMPONENT_ORDER,
-} from "@/lib/labels";
+  DISCOVERY_PROGRESS_LABEL,
+  discoverProjects,
+} from "@/lib/discovery";
+import { formatDateTime } from "@/lib/labels";
+import {
+  EXAMPLE_SEARCH_SENTENCE,
+  parseNaturalLanguageSearch,
+} from "@/lib/nl-search";
 import {
   activeFilterChips,
   buildSearchRequest,
   emptySearchFilterDraft,
-  retrievalModeDescription,
   SEARCH_DEFAULT_LIMIT,
   SEARCH_LIMIT_OPTIONS,
   SEARCH_QUERY_MAX_LENGTH,
-  SEARCH_QUERY_MIN_LENGTH,
   validateSearchQuery,
   type SearchFilterDraft,
 } from "@/lib/search";
 import type { SearchResponse } from "@/lib/types";
 import { useTaxonomy } from "@/lib/use-taxonomy";
-import { cn } from "@/lib/utils";
+
+const DISCOVERY_LIMIT = 8;
 
 interface SearchErrorState {
   message: string;
   retryable: boolean;
 }
 
-function SearchSkeleton() {
+function SearchProgress({ label }: { label: string }) {
   return (
     <div
       role="status"
-      aria-label="Searching projects"
-      className="glass-panel space-y-4 rounded-3xl p-5 sm:p-6"
+      aria-live="polite"
+      className="glass-panel relative overflow-hidden rounded-3xl p-6"
     >
-      <div className="skeleton h-4 w-40" />
-      <div className="skeleton h-8 w-2/3" />
-      <div className="skeleton h-4 w-full" />
-      <div className="grid gap-4 border-t border-white/[0.07] pt-5 sm:grid-cols-3">
-        <div className="skeleton h-16 rounded-2xl" />
-        <div className="skeleton h-16 rounded-2xl" />
-        <div className="skeleton h-16 rounded-2xl" />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 -right-20 size-64 rounded-full bg-signal-400/[0.08] blur-3xl"
+      />
+      <div className="relative flex items-start gap-4">
+        <span className="grid size-11 shrink-0 place-items-center rounded-2xl border border-signal-300/25 bg-signal-300/[0.09] text-signal-200">
+          <LoaderCircle
+            aria-hidden="true"
+            className="size-5 animate-spin"
+          />
+        </span>
+        <div>
+          <p className="text-[15px] font-medium text-white">{label}</p>
+          <p className="mt-1.5 text-sm leading-6 text-slate-400">
+            Looking for real projects and checking how well they fit your
+            description. This usually takes a few seconds.
+          </p>
+        </div>
       </div>
-      <div className="space-y-4 border-t border-white/[0.07] pt-5">
+      <div className="relative mt-5 space-y-3 border-t border-white/[0.07] pt-5">
         {Array.from({ length: 2 }, (_, index) => (
-          <div key={index} className="glass-inset space-y-3 rounded-2xl p-5">
+          <div
+            key={index}
+            className="glass-inset space-y-3 rounded-2xl p-5"
+          >
             <div className="skeleton h-4 w-24" />
             <div className="skeleton h-6 w-1/2" />
             <div className="skeleton h-4 w-full" />
@@ -83,20 +99,25 @@ function SearchSkeleton() {
 export function SearchExplorer() {
   const searchParams = useSearchParams();
   const initialQueryId = searchParams.get("queryId");
+  const initialQueryParam = searchParams.get("q") ?? "";
   const taxonomy = useTaxonomy();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQueryParam);
   const [limit, setLimit] = useState<number>(SEARCH_DEFAULT_LIMIT);
   const [filters, setFilters] = useState<SearchFilterDraft>(
     emptySearchFilterDraft,
   );
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const [searching, setSearching] = useState(false);
+  const [stageLabel, setStageLabel] = useState(DISCOVERY_PROGRESS_LABEL);
+  const [discoveryNotice, setDiscoveryNotice] = useState<string | null>(null);
+  const [searchedLabel, setSearchedLabel] = useState("");
   const [queryError, setQueryError] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<SearchErrorState | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
   const inFlightRef = useRef(false);
   const replayedQueryIdRef = useRef<string | null>(null);
+  const parsedForRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -115,6 +136,7 @@ export function SearchExplorer() {
       .then((res) => {
         if (!controller.signal.aborted) {
           setQuery(res.query);
+          setSearchedLabel(res.query);
           setResponse(res);
           setSearchError(null);
         }
@@ -125,12 +147,74 @@ export function SearchExplorer() {
     return () => controller.abort();
   }, [initialQueryId]);
 
+  // Turn the sentence into editable chips whenever the text changes.
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      parsedForRef.current = null;
+      return;
+    }
+    if (taxonomy.status === "loading") {
+      return;
+    }
+    const key = `${trimmed}::${taxonomy.status}`;
+    if (parsedForRef.current === key) {
+      return;
+    }
+    parsedForRef.current = key;
+    const intent = parseNaturalLanguageSearch(trimmed, taxonomy.data);
+    setFilters((current) => ({
+      ...emptySearchFilterDraft(),
+      category_id: current.category_id,
+      branch_id: intent.branchId ?? "",
+      domain_ids: intent.domainIds,
+      technology_ids: intent.skillIds,
+      difficulty: intent.difficulty ?? "",
+      duration: intent.duration ?? "",
+      hardware: intent.hardware ?? "",
+    }));
+  }, [query, taxonomy.status, taxonomy.data]);
+
   function resetFilters() {
     setFilters(emptySearchFilterDraft());
     setQueryError(null);
-    setSearchError((current) =>
-      current && !current.retryable ? null : current,
-    );
+  }
+
+  function removeChip(key: string) {
+    setFilters((current) => {
+      if (key === "branch") {
+        return { ...current, branch_id: "" };
+      }
+      if (key === "category") {
+        return { ...current, category_id: "" };
+      }
+      if (key === "difficulty") {
+        return { ...current, difficulty: "" };
+      }
+      if (key === "duration") {
+        return { ...current, duration: "" };
+      }
+      if (key === "hardware") {
+        return { ...current, hardware: "" };
+      }
+      if (key.startsWith("domain-")) {
+        const id = key.slice("domain-".length);
+        return {
+          ...current,
+          domain_ids: current.domain_ids.filter((item) => item !== id),
+        };
+      }
+      if (key.startsWith("technology-")) {
+        const id = key.slice("technology-".length);
+        return {
+          ...current,
+          technology_ids: current.technology_ids.filter(
+            (item) => item !== id,
+          ),
+        };
+      }
+      return current;
+    });
   }
 
   async function runSearch() {
@@ -143,20 +227,44 @@ export function SearchExplorer() {
       return;
     }
 
+    const intent = parseNaturalLanguageSearch(query.trim(), taxonomy.data);
+    const effectiveQuery =
+      validateSearchQuery(intent.query) === null
+        ? intent.query.trim()
+        : query.trim();
+
     setQueryError(null);
     setSearchError(null);
+    setDiscoveryNotice(null);
     setResponse(null);
     inFlightRef.current = true;
     setSearching(true);
+    setStageLabel(DISCOVERY_PROGRESS_LABEL);
+    setSearchedLabel(query.trim());
 
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    const payload = buildSearchRequest(query, limit, filters);
+    const payload = buildSearchRequest(effectiveQuery, limit, filters);
 
     try {
+      const outcome = await discoverProjects(effectiveQuery, {
+        limit: DISCOVERY_LIMIT,
+        signal: controller.signal,
+        onProgress: (label) => {
+          if (requestIdRef.current === requestId) {
+            setStageLabel(label);
+          }
+        },
+      });
+      if (controller.signal.aborted || requestIdRef.current !== requestId) {
+        return;
+      }
+      setDiscoveryNotice(outcome.message);
+      setStageLabel("Matching projects to your description…");
+
       const result = await api.search.run(payload, controller.signal);
       if (requestIdRef.current === requestId && !controller.signal.aborted) {
         setResponse(result);
@@ -202,24 +310,33 @@ export function SearchExplorer() {
   const chips = response
     ? activeFilterChips(response.filters, taxonomy.data)
     : [];
-  const degraded = response?.retrieval.mode === "keyword_only";
+  const draftChips = activeFilterChips(
+    {
+      branch_id: filters.branch_id || null,
+      category_id: filters.category_id || null,
+      domain_ids: filters.domain_ids,
+      technology_ids: filters.technology_ids,
+      difficulty: filters.difficulty || null,
+      duration: filters.duration || null,
+      hardware: filters.hardware || null,
+    },
+    taxonomy.data,
+  );
+  const hasTypedQuery = query.trim().length >= 2;
 
   return (
     <div className="space-y-6">
       {/* Page header */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="eyebrow text-signal-300">
-            Workspace · Retrieval &amp; ranking
-          </p>
+          <p className="eyebrow text-signal-300">Workspace · Search</p>
           <h1 className="balance mt-3 text-3xl font-semibold tracking-[-0.035em] text-white sm:text-[2.15rem]">
-            Search real projects
+            Find your next project
           </h1>
           <p className="pretty mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-            Hybrid retrieval combines local semantic embeddings with PostgreSQL
-            full-text search, then ranks candidates with a deterministic
-            ten-component formula. Your saved profile shapes soft preferences;
-            hard filters exclude anything that does not match.
+            Describe what you want to build in your own words. We search
+            GitHub, arXiv, and Hugging Face for real projects, then match them
+            to your description and profile.
           </p>
         </div>
         <Link
@@ -230,7 +347,7 @@ export function SearchExplorer() {
             className: "self-start sm:self-auto",
           })}
         >
-          Tune profile signals
+          Edit my profile
           <ArrowRight aria-hidden="true" className="size-4" />
         </Link>
       </div>
@@ -253,14 +370,14 @@ export function SearchExplorer() {
             htmlFor="search-query"
             className="text-sm font-medium text-slate-100"
           >
-            Search query
+            What kind of project are you looking for?
           </label>
           <p
             id="search-query-hint"
             className="mt-1 text-xs leading-5 text-slate-500"
           >
-            Describe the project topic, methods, or tools you want. Between{" "}
-            {SEARCH_QUERY_MIN_LENGTH} and {SEARCH_QUERY_MAX_LENGTH} characters.
+            Mention your course, skills, topic, difficulty, time, or hardware.
+            Plain words work best.
           </p>
           <div className="mt-3 flex flex-col gap-3 lg:flex-row lg:items-start">
             <div className="min-w-0 flex-1">
@@ -271,17 +388,24 @@ export function SearchExplorer() {
                 />
                 <input
                   id="search-query"
-                  type="search"
+                  type="text"
                   value={query}
+                  maxLength={SEARCH_QUERY_MAX_LENGTH}
                   onChange={(event) => {
-                    setQuery(event.target.value);
+                    const nextQuery = event.target.value;
+                    setQuery(nextQuery);
                     if (queryError) {
                       setQueryError(null);
                     }
+                    if (nextQuery.trim().length < 2) {
+                      setFilters((current) => ({
+                        ...emptySearchFilterDraft(),
+                        category_id: current.category_id,
+                      }));
+                    }
                   }}
-                  placeholder="e.g. vision transformer image classification"
+                  placeholder={EXAMPLE_SEARCH_SENTENCE}
                   autoComplete="off"
-                  spellCheck={false}
                   aria-invalid={queryError ? true : undefined}
                   aria-describedby={
                     queryError ? "search-query-error" : "search-query-hint"
@@ -294,8 +418,9 @@ export function SearchExplorer() {
                     onClick={() => {
                       setQuery("");
                       setQueryError(null);
+                      setFilters(emptySearchFilterDraft());
                     }}
-                    aria-label="Clear search query"
+                    aria-label="Clear search"
                     className="absolute top-1/2 right-3 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 transition hover:bg-white/[0.06] hover:text-white"
                   >
                     <X aria-hidden="true" className="size-3.5" />
@@ -317,7 +442,7 @@ export function SearchExplorer() {
                 value={limit}
                 onChange={(event) => setLimit(Number(event.target.value))}
                 disabled={searching}
-                aria-label="Maximum number of results"
+                aria-label="Number of results to show"
                 className="field h-12 w-32 py-0 text-sm"
               >
                 {SEARCH_LIMIT_OPTIONS.map((option) => (
@@ -334,25 +459,54 @@ export function SearchExplorer() {
                 className="shrink-0"
               >
                 <Search aria-hidden="true" className="size-4" />
-                Search
+                Find projects
               </Button>
             </div>
           </div>
-          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-slate-500">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck
-                aria-hidden="true"
-                className="size-3.5 text-mint-400/80"
-              />
-              Hard filters exclude before ranking
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Sparkles
-                aria-hidden="true"
-                className="size-3.5 text-signal-300"
-              />
-              Deterministic scores and explanations — no generated commentary
-            </span>
+
+          {/* Parsed chips */}
+          <div className="mt-4 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-3.5">
+            {draftChips.length > 0 ? (
+              <>
+                <p className="text-[11px] font-medium tracking-wide text-slate-400 uppercase">
+                  We understood
+                </p>
+                <ul
+                  aria-label="Details from your description"
+                  className="mt-2 flex flex-wrap gap-2"
+                >
+                  {draftChips.map((chip) => (
+                    <li key={chip.key}>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-signal-300/25 bg-signal-300/[0.08] py-1 pr-1 pl-2.5 text-[11px]">
+                        <span className="text-slate-400">{chip.label}</span>
+                        <span className="font-medium text-signal-100">
+                          {chip.value}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeChip(chip.key)}
+                          disabled={searching}
+                          aria-label={`Remove ${chip.label}: ${chip.value}`}
+                          className="grid size-4 place-items-center rounded-full text-slate-400 transition hover:bg-rose-400/15 hover:text-rose-200 disabled:opacity-50"
+                        >
+                          <X aria-hidden="true" className="size-3" />
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-[11px] leading-5 text-slate-500">
+                  Remove anything that doesn&apos;t look right, or change the
+                  details in Refine filters below.
+                </p>
+              </>
+            ) : (
+              <p className="text-xs leading-5 text-slate-500">
+                {hasTypedQuery
+                  ? "No branch, skills, topic, difficulty, or time found yet. You can add them in Refine filters below."
+                  : "As you type, we'll pick out your branch, skills, topic, difficulty, and time here. You can edit or remove them before searching."}
+              </p>
+            )}
           </div>
         </div>
       </form>
@@ -360,7 +514,6 @@ export function SearchExplorer() {
       <SearchFilterPanel
         taxonomy={taxonomy.data}
         taxonomyStatus={taxonomy.status}
-        taxonomyError={taxonomy.error}
         onRetryTaxonomy={taxonomy.retry}
         draft={filters}
         onChange={setFilters}
@@ -370,85 +523,65 @@ export function SearchExplorer() {
 
       {/* Results area */}
       {searching ? (
-        <SearchSkeleton />
+        <SearchProgress label={stageLabel} />
       ) : searchError ? (
         <div className="glass-panel rounded-3xl p-6">
           <ErrorPanel
             title={
               searchError.retryable
-                ? "Search failed"
-                : "Search request needs attention"
+                ? "Search didn't finish"
+                : "Search needs a small fix"
             }
             message={searchError.message}
             onRetry={
               searchError.retryable ? () => void runSearch() : undefined
             }
-            retryLabel="Retry search"
+            retryLabel="Try searching again"
           />
         </div>
       ) : response ? (
         <section aria-label="Search results" className="space-y-4">
+          {discoveryNotice ? (
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-2xl border border-ember-300/20 bg-ember-300/[0.055] p-4"
+            >
+              <AlertCircle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-ember-300"
+              />
+              <p className="text-xs leading-5 text-ember-100/90">
+                {discoveryNotice}
+              </p>
+            </div>
+          ) : null}
+
           <div className="glass-panel relative overflow-hidden rounded-3xl p-5 sm:p-6">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -right-20 -bottom-24 size-64 rounded-full bg-orbit-500/[0.08] blur-3xl"
             />
             <div className="relative">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium",
-                    degraded
-                      ? "border-ember-300/25 bg-ember-300/[0.08] text-ember-200"
-                      : "border-mint-400/25 bg-mint-400/[0.08] text-mint-300",
-                  )}
-                >
-                  {degraded ? (
-                    <AlertTriangle
-                      aria-hidden="true"
-                      className="size-3.5"
-                    />
-                  ) : (
-                    <Sparkles aria-hidden="true" className="size-3.5" />
-                  )}
-                  {retrievalModeDescription(response.retrieval)}
-                </span>
-                {response.embedding_model ? (
-                  <span
-                    className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] text-slate-400"
-                    title="Embedding model used for this search"
-                  >
-                    {response.embedding_model}
-                  </span>
-                ) : null}
-              </div>
-
               <h2
                 aria-live="polite"
-                className="balance mt-3 text-xl font-semibold tracking-[-0.025em] text-white"
+                className="balance text-xl font-semibold tracking-[-0.025em] text-white"
               >
                 {response.results.length === 0
-                  ? "No matches"
+                  ? "No matching projects"
                   : `${response.results.length} ${
-                      response.results.length === 1 ? "match" : "matches"
-                    } for “${response.query}”`}
+                      response.results.length === 1 ? "project matches" : "projects match"
+                    } your search`}
               </h2>
               <p className="mt-1.5 text-xs leading-5 text-slate-500">
-                Ranked by deterministic weighted contributions ·{" "}
-                {formatDateTime(response.created_at)} · Query ID{" "}
-                <span
-                  className="font-mono text-slate-400"
-                  title={response.query_id}
-                >
-                  {response.query_id.slice(0, 8)}…
-                </span>
+                Results for &ldquo;{searchedLabel || response.query}&rdquo; ·{" "}
+                {formatDateTime(response.created_at)}
               </p>
 
               <div className="relative mt-4 border-t border-white/[0.07] pt-4">
                 {chips.length > 0 ? (
                   <>
-                    <p className="font-mono text-[10px] tracking-[0.12em] text-slate-500 uppercase">
-                      Hard filters applied
+                    <p className="text-[11px] font-medium tracking-wide text-slate-500 uppercase">
+                      Must-have filters
                     </p>
                     <ul className="mt-2 flex flex-wrap gap-2">
                       {chips.map((chip) => (
@@ -466,63 +599,49 @@ export function SearchExplorer() {
                   </>
                 ) : (
                   <p className="text-xs leading-5 text-slate-500">
-                    No hard filters applied — ranking uses your query and saved
-                    profile signals.
+                    No must-have filters — matches came from your description
+                    and profile.
                   </p>
                 )}
               </div>
             </div>
           </div>
 
-          {degraded ? (
-            <div
-              role="status"
-              className="flex items-start gap-3 rounded-2xl border border-ember-300/20 bg-ember-300/[0.055] p-4"
-            >
-              <AlertTriangle
-                aria-hidden="true"
-                className="mt-0.5 size-4 shrink-0 text-ember-300"
-              />
-              <div>
-                <p className="text-[13px] font-medium text-ember-100">
-                  Keyword-only fallback
-                </p>
-                <p className="mt-1 text-xs leading-5 text-ember-100/80">
-                  Semantic query embeddings were unavailable
-                  {response.retrieval.degraded_reason
-                    ? ` (${response.retrieval.degraded_reason})`
-                    : ""}
-                  . Retrieval used PostgreSQL full-text search only, and the
-                  semantic ranking component is marked missing evidence.
-                </p>
-              </div>
-            </div>
-          ) : null}
-
           {response.results.length === 0 ? (
             <div className="glass-panel rounded-3xl p-6">
               <EmptyPanel
                 icon={<Telescope aria-hidden="true" className="size-5" />}
-                title="No matching projects"
-                description={`No stored projects matched “${response.query}”${
-                  chips.length > 0 ? " with the selected hard filters" : ""
-                }. Try broader search terms or fewer constraints, then search again. Only already-stored projects can be returned.`}
+                title="No matching projects yet"
+                description={`We didn't find projects matching “${
+                  searchedLabel || response.query
+                }”${
+                  chips.length > 0 ? " with those must-have filters" : ""
+                }. Try describing it in a different way, remove a filter, or search again in a moment.`}
                 action={
-                  chips.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={resetFilters}
+                      onClick={() => void runSearch()}
                     >
                       <RotateCcw aria-hidden="true" className="size-3.5" />
-                      Clear hard filters
+                      Search again
                     </Button>
-                  ) : undefined
+                    {chips.length > 0 ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={resetFilters}
+                      >
+                        Clear must-have filters
+                      </Button>
+                    ) : null}
+                  </div>
                 }
               />
             </div>
           ) : (
-            <ol aria-label="Ranked search results" className="space-y-5">
+            <ol aria-label="Matching projects" className="space-y-5">
               {response.results.map((result) => (
                 <li key={result.id}>
                   <SearchResultCard result={result} />
@@ -535,29 +654,18 @@ export function SearchExplorer() {
         <section className="glass-panel rounded-3xl p-6">
           <EmptyPanel
             icon={<Telescope aria-hidden="true" className="size-5" />}
-            title="Search stored projects"
-            description="Enter a query above to search projects fetched from GitHub, arXiv, and Hugging Face. Hard filters exclude non-matching projects; the ranker then blends semantic similarity, keyword match, profile fit, and source quality."
+            title="Describe the project you want"
+            description="Type a sentence above — what you study, what you know, and the kind of project you want. We'll search live across GitHub, arXiv, and Hugging Face and show real projects with links."
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setQuery(EXAMPLE_SEARCH_SENTENCE)}
+              >
+                Try an example
+              </Button>
+            }
           />
-          <div className="mt-6 border-t border-white/[0.07] pt-5">
-            <p className="font-mono text-[10px] tracking-[0.14em] text-slate-500 uppercase">
-              Signals blended deterministically
-            </p>
-            <ul className="mt-2.5 flex flex-wrap gap-2">
-              {RANKING_COMPONENT_ORDER.map((key) => (
-                <li
-                  key={key}
-                  className="rounded-full border border-white/10 bg-white/[0.035] px-2.5 py-1 text-[11px] text-slate-400"
-                >
-                  {COMPONENT_LABELS[key]}
-                </li>
-              ))}
-            </ul>
-            <p className="mt-3 text-[11px] leading-5 text-slate-500">
-              Component weights are configured on the server. If semantic
-              embeddings are unavailable for a query, the API falls back to
-              keyword-only retrieval and says so on the results.
-            </p>
-          </div>
         </section>
       )}
     </div>

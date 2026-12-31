@@ -7,7 +7,7 @@ import { SearchExplorer } from "@/components/workspace/search-explorer";
 export const metadata: Metadata = {
   title: "Search projects",
   description:
-    "Search stored academic projects with hybrid retrieval and a deterministic weighted ranking breakdown.",
+    "Describe the project you want and get ranked results from GitHub, arXiv, and Hugging Face.",
 };
 
 export default function WorkspaceSearchPage() {

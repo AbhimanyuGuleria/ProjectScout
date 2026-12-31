@@ -65,18 +65,12 @@ const NAV_ITEMS = [
   },
   {
     href: "/workspace/roadmaps",
-    label: "Gap & roadmaps",
-    mobileLabel: "Roadmaps",
+    label: "What to learn",
+    mobileLabel: "Learn",
     icon: Route,
     exact: false,
   },
 ] as const;
-
-const UPCOMING: ReadonlyArray<{
-  label: string;
-  phase: string;
-  icon: typeof LayoutDashboard;
-}> = [];
 
 function isActivePath(pathname: string, href: string, exact: boolean): boolean {
   if (exact) {
@@ -113,8 +107,8 @@ function BootOrbit() {
 }
 
 export function WorkspaceBootScreen({
-  message = "Verifying your session…",
-  hint = "Checking your secure workspace cookie.",
+  message = "Checking that you're signed in…",
+  hint = "Just a moment while we open your workspace.",
 }: {
   message?: string;
   hint?: string;
@@ -152,7 +146,15 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (status === "anonymous" && !signingOut) {
-      router.replace(loginHref(pathname === "/workspace" ? undefined : pathname));
+      const pathWithQuery =
+        typeof window === "undefined"
+          ? pathname
+          : `${window.location.pathname}${window.location.search}`;
+      const next =
+        pathname === "/workspace" && !window.location.search
+          ? undefined
+          : pathWithQuery;
+      router.replace(loginHref(next));
     }
   }, [status, signingOut, pathname, router]);
 
@@ -166,7 +168,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       toast({
         tone: "success",
         title: "Signed out",
-        description: "Your session was revoked on the server.",
+        description: "You have been signed out on this device.",
       });
       router.replace("/");
     } catch (caught) {
@@ -187,7 +189,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     return signingOut ? (
       <WorkspaceBootScreen
         message="Signing you out…"
-        hint="Closing your secure session."
+        hint="Just a moment."
       />
     ) : (
       <WorkspaceBootScreen
@@ -212,7 +214,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               </h1>
               <p className="mt-1.5 text-sm leading-6 text-slate-400">
                 {error ??
-                  "ProjectScout could not verify your session. The API may be starting up."}
+                  "We couldn't check whether you're signed in. The server may be starting up."}
               </p>
             </div>
           </div>
@@ -233,8 +235,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             </Link>
           </div>
           <p className="mt-5 text-xs leading-5 text-slate-500">
-            If the backend is not running, start the API and retry. Nothing you
-            saved was lost.
+            Please try again in a moment. Nothing you saved was lost.
           </p>
         </div>
       </div>
@@ -269,9 +270,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           >
             <BrandLockup markClassName="size-9 rounded-xl" compact />
           </Link>
-          <span className="shrink-0 rounded-full border border-mint-400/25 bg-mint-400/[0.08] px-2 py-0.5 font-mono text-[9px] font-medium tracking-[0.12em] text-mint-300 uppercase">
-            Phase 11
-          </span>
         </div>
 
         <div className="scroll-slim relative flex-1 overflow-y-auto px-3.5 pb-4">
@@ -316,36 +314,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             </ul>
           </nav>
 
-          {UPCOMING.length > 0 ? (
-            <div className="mt-7">
-              <p className="eyebrow px-2.5 text-slate-500">
-                Coming online later
-              </p>
-              <ul className="mt-2.5 space-y-1">
-                {UPCOMING.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <li
-                      key={item.label}
-                      className="flex items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-sm text-slate-500"
-                    >
-                      <Icon
-                        aria-hidden="true"
-                        className="size-4.5 shrink-0 text-slate-600"
-                      />
-                      <span className="min-w-0 flex-1 truncate">
-                        {item.label}
-                        <span className="sr-only"> (not available yet)</span>
-                      </span>
-                      <span className="shrink-0 rounded-md border border-white/[0.07] bg-white/[0.025] px-1.5 py-0.5 font-mono text-[9px] tracking-[0.08em] text-slate-500 uppercase">
-                        {item.phase}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ) : null}
         </div>
 
         <div className="relative border-t border-white/[0.07] p-3.5">
@@ -385,8 +353,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               Sign out
             </Button>
           </div>
-          <p className="mt-2.5 px-1 text-center font-mono text-[9px] tracking-[0.12em] text-slate-600 uppercase">
-            Idle session valid until{" "}
+          <p className="mt-2.5 px-1 text-center text-[10px] text-slate-600">
+            Signed in until{" "}
             {new Intl.DateTimeFormat(undefined, {
               month: "short",
               day: "numeric",
@@ -425,8 +393,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               <CircleCheck aria-hidden="true" className="size-3 text-mint-400/70" />
               Signed in as {user.email}
             </span>
-            <span className="font-mono tracking-wide">
-              Source facts · deterministic scores · AI guidance stay separate
+            <span className="tracking-wide">
+              Real projects · Clear reasons · Optional AI
             </span>
           </div>
         </footer>

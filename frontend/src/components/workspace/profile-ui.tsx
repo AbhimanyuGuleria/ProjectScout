@@ -102,7 +102,7 @@ export function SectionActions({
   onSave,
   onReset,
   error,
-  idleNote = "Saves apply to this section only. Other sections keep their own state.",
+  idleNote = "Saving applies to this section only. Other sections keep their own changes until you save them.",
   saveLabel = "Save changes",
 }: {
   dirty: boolean;

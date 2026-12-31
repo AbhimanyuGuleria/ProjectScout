@@ -153,7 +153,7 @@ describe("apiRequest transport", () => {
     expect(isApiError(error)).toBe(true);
     expect((error as ApiError).status).toBe(0);
     expect((error as ApiError).code).toBe("NETWORK_ERROR");
-    expect((error as ApiError).message).toMatch(/could not reach the API/);
+    expect((error as ApiError).message).toMatch(/could not reach the server/);
   });
 
   it("rethrows abort errors untouched", async () => {
@@ -227,7 +227,9 @@ describe("apiRequest error envelopes", () => {
     )) as ApiError;
 
     expect(error.code).toBe("HTTP_404");
-    expect(error.message).toBe("The request could not be completed.");
+    expect(error.message).toBe(
+      "We could not complete that request. Please try again.",
+    );
   });
 
   it("reads retry-after seconds from details first, then the header", async () => {
@@ -356,6 +358,28 @@ describe("session expiry signal", () => {
     expect(listener).toHaveBeenCalledTimes(3);
   });
 
+  it("dispatches on 401 for discovery, jobs, and AI endpoints", async () => {
+    const windowTarget = stubWindow();
+    const listener = vi.fn();
+    windowTarget.addEventListener(SESSION_EXPIRED_EVENT, listener);
+    mockFetch(async () =>
+      jsonResponse(
+        { error: { code: "UNAUTHENTICATED", message: "Sign in required." } },
+        401,
+      ),
+    );
+
+    await expect(
+      api.search.discover({ query: "machine learning", limit: 8 }),
+    ).rejects.toMatchObject({ status: 401 });
+    await expect(api.jobs.get("job-1")).rejects.toMatchObject({ status: 401 });
+    await expect(api.ai.status()).rejects.toMatchObject({ status: 401 });
+    await expect(api.projects.improve("proj-1")).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(listener).toHaveBeenCalledTimes(4);
+  });
+
   it("dispatches on 401 for logout", async () => {
     const windowTarget = stubWindow();
     const listener = vi.fn();
@@ -397,6 +421,96 @@ describe("session expiry signal", () => {
     );
 
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe("discovery, jobs, and AI endpoints", () => {
+  it("posts discovery requests with CSRF and parses queued jobs", async () => {
+    stubDocumentCookie(`${CSRF_COOKIE}=csrf`);
+    const payload = {
+      query: "machine learning",
+      jobs: [
+        {
+          id: "job-1",
+          source: "github",
+          job_type: "github_search",
+          status: "queued",
+        },
+      ],
+    };
+    const fetchMock = mockFetch(async () => jsonResponse(payload, 202));
+
+    const result = await api.search.discover({
+      query: "machine learning",
+      limit: 8,
+    });
+
+    expect(result).toEqual(payload);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/v1/search/discover");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(
+      JSON.stringify({ query: "machine learning", limit: 8 }),
+    );
+    expect((init?.headers as Headers).get("X-CSRF-Token")).toBe("csrf");
+  });
+
+  it("fetches a single job by encoded id", async () => {
+    const fetchMock = mockFetch(async () =>
+      jsonResponse({ id: "job/1", status: "running" }),
+    );
+
+    const result = await api.jobs.get("job/1");
+
+    expect(result).toEqual({ id: "job/1", status: "running" });
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/v1/jobs/job%2F1");
+    expect(init?.method).toBe("GET");
+  });
+
+  it("checks AI status with a plain GET", async () => {
+    const fetchMock = mockFetch(async () =>
+      jsonResponse({
+        available: false,
+        provider: "disabled",
+        model: null,
+        message: "AI features are turned off.",
+      }),
+    );
+
+    const result = await api.ai.status();
+
+    expect(result.available).toBe(false);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/v1/ai/status");
+    expect(init?.method).toBe("GET");
+    expect(init?.body).toBeUndefined();
+  });
+
+  it("posts project improvement requests with CSRF", async () => {
+    stubDocumentCookie(`${CSRF_COOKIE}=csrf`);
+    const payload = {
+      project_id: "proj-1",
+      content: {
+        overview: "Overview",
+        suggested_features: ["Feature"],
+        improvements: ["Improvement"],
+        suggested_technologies: ["PyTorch"],
+      },
+      provider: "ollama",
+      model: "llama3",
+      generated_at: "2026-01-01T00:00:00Z",
+    };
+    const fetchMock = mockFetch(async () => jsonResponse(payload));
+
+    const result = await api.projects.improve("proj/1");
+
+    expect(result).toEqual(payload);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/v1/projects/proj%2F1/improve");
+    expect(init?.method).toBe("POST");
+    expect((init?.headers as Headers).get("X-CSRF-Token")).toBe("csrf");
+    expect(init?.body).toBeUndefined();
   });
 });
 

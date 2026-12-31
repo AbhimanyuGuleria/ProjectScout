@@ -6,7 +6,7 @@ import { ForgotPasswordForm } from "@/components/auth/forgot-password-form";
 export const metadata: Metadata = {
   title: "Reset password",
   description:
-    "Request password reset instructions for your ProjectScout account.",
+    "Request a link to reset the password for your ProjectScout account.",
 };
 
 export default function ForgotPasswordPage() {

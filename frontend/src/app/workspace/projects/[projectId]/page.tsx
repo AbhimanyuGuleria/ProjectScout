@@ -5,7 +5,7 @@ import { ProjectDetailView } from "@/components/workspace/project-detail-view";
 export const metadata: Metadata = {
   title: "Project detail",
   description:
-    "Inspect verified source facts, retrieval timestamps, derived tags, and heuristic estimates.",
+    "See what a project does, the skills it uses, its difficulty, estimated time, and where it came from.",
 };
 
 export default async function ProjectDetailPage({

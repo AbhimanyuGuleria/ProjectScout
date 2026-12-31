@@ -112,7 +112,7 @@ export function SavedProjectsView() {
       toast({
         tone: "success",
         title: "Comparison created",
-        description: `Matrix built for ${selected.length} shortlisted projects.`,
+        description: `Side-by-side table built for ${selected.length} saved projects.`,
       });
       router.push(`/workspace/comparisons?id=${encodeURIComponent(comparison.id)}`);
     } catch (caught) {
@@ -135,8 +135,9 @@ export function SavedProjectsView() {
             Saved projects
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-400">
-            Select 2 to 4 saved projects to build a deterministic comparison
-            matrix separating source facts, derived tags, and estimates.
+            Select 2 to 4 saved projects to compare them side by side. Each row
+            shows whether a detail came from the source, from our tags, or from
+            an estimate.
           </p>
         </div>
         <Button
@@ -165,7 +166,7 @@ export function SavedProjectsView() {
         <EmptyPanel
           icon={<Bookmark aria-hidden="true" className="size-5" />}
           title="No saved projects yet"
-          description="Search the catalog and save projects you want to inspect or compare side by side."
+          description="Find projects and save the ones you want to inspect or compare side by side."
           action={
             <Link
               href="/workspace/search"
@@ -201,12 +202,12 @@ export function SavedProjectsView() {
                       {sources.map((label) => (
                         <span
                           key={label}
-                          className="rounded-full border border-signal-300/20 bg-signal-300/[0.07] px-2.5 py-0.5 font-mono text-[10px] tracking-[0.08em] text-signal-200 uppercase"
+                          className="rounded-full border border-signal-300/20 bg-signal-300/[0.07] px-2.5 py-0.5 text-[10px] font-medium tracking-[0.06em] text-signal-200 uppercase"
                         >
                           {label}
                         </span>
                       ))}
-                      <span className="font-mono text-[10px] text-slate-500">
+                      <span className="text-[10px] text-slate-500">
                         Saved {formatDateTime(item.created_at)}
                       </span>
                     </div>

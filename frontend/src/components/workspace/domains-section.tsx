@@ -82,8 +82,8 @@ export function DomainsSection({
     <SectionCard
       id="section-domains"
       icon={<Compass aria-hidden="true" className="size-5" />}
-      title="Interest domains"
-      description="Choose the fields that genuinely pull your curiosity. Domains linked to your branch in the canonical taxonomy are marked as related."
+      title="Topics you're interested in"
+      description="Choose the topics that genuinely interest you. Topics linked to your branch are marked as related."
       dirty={dirty}
       saving={saving}
     >
@@ -92,11 +92,11 @@ export function DomainsSection({
         <div className="glass-inset rounded-2xl p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[13px] font-medium text-slate-200">
-              Selected domains
+              Selected topics
             </p>
             <span
               className={cn(
-                "rounded-full border px-2.5 py-0.5 font-mono text-[10px]",
+                "rounded-full border px-2.5 py-0.5 text-[10px]",
                 atLimit
                   ? "border-ember-300/30 bg-ember-300/[0.08] text-ember-200"
                   : "border-white/10 bg-white/[0.04] text-slate-300",
@@ -107,7 +107,7 @@ export function DomainsSection({
           </div>
           <div
             role="progressbar"
-            aria-label="Domains selected"
+            aria-label="Topics selected"
             aria-valuemin={0}
             aria-valuemax={MAX_DOMAINS}
             aria-valuenow={selectedIds.length}
@@ -131,8 +131,8 @@ export function DomainsSection({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search domains…"
-              aria-label="Search interest domains"
+              placeholder="Search topics…"
+              aria-label="Search topics"
               autoComplete="off"
               spellCheck={false}
               className="field pr-10 pl-10"
@@ -141,7 +141,7 @@ export function DomainsSection({
               <button
                 type="button"
                 onClick={() => setQuery("")}
-                aria-label="Clear domain search"
+                aria-label="Clear topic search"
                 className="absolute top-1/2 right-3 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 transition hover:bg-white/[0.06] hover:text-white"
               >
                 <X aria-hidden="true" className="size-3.5" />
@@ -151,7 +151,7 @@ export function DomainsSection({
 
           {branch ? (
             <SegmentedControl
-              label="Filter domains by branch relation"
+              label="Filter topics by branch"
               value={effectiveFilter}
               options={filterOptions}
               onChange={setFilter}
@@ -166,30 +166,28 @@ export function DomainsSection({
             effectiveFilter === "branch" ? (
               <>
                 Showing {relatedIds.size}{" "}
-                {relatedIds.size === 1 ? "domain" : "domains"} linked to{" "}
-                <span className="text-slate-300">{branch.name}</span> in the
-                canonical taxonomy.
+                {relatedIds.size === 1 ? "topic" : "topics"} linked to{" "}
+                <span className="text-slate-300">{branch.name}</span>.
               </>
             ) : (
               <>
                 Filtering by{" "}
                 <span className="text-slate-300">{branch.name}</span> highlights
-                branch-related domains. Change your branch in section 01 to
-                update this view.
+                topics related to your branch. Change your branch in section 01
+                to update this view.
               </>
             )
           ) : (
             <>
-              Choose an academic branch in section 01 to unlock branch-related
-              domain filtering. All {domains.length} canonical domains are shown
-              for now.
+              Choose a branch in section 01 to see branch-related topics. All{" "}
+              {domains.length} topics are shown for now.
             </>
           )}
         </p>
 
         {atLimit ? (
           <p className="rounded-xl border border-ember-300/20 bg-ember-300/[0.06] px-3.5 py-2.5 text-xs leading-5 text-ember-100/90">
-            You have reached the limit of {MAX_DOMAINS} domains. Unselect one
+            You have reached the limit of {MAX_DOMAINS} topics. Remove one
             before choosing another.
           </p>
         ) : null}
@@ -197,12 +195,12 @@ export function DomainsSection({
         {filtered.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.018] px-5 py-8 text-center">
             <p className="text-sm font-medium text-slate-200">
-              No domains match the current filters
+              No topics match the current filters
             </p>
             <p className="mt-1 text-xs leading-5 text-slate-500">
               {normalizedQuery
                 ? `Nothing matched “${query.trim()}”. Try a broader term or clear the search.`
-                : "Switch the filter back to all domains to see every option."}
+                : "Switch the filter back to all topics to see every option."}
             </p>
             <button
               type="button"
@@ -258,10 +256,10 @@ export function DomainsSection({
                         >
                           <span className="sr-only">
                             {blocked
-                              ? "Domain limit reached: "
+                              ? "Topic limit reached: "
                               : selected
-                                ? "Unselect domain: "
-                                : "Select domain: "}
+                                ? "Remove topic: "
+                                : "Add topic: "}
                           </span>
                           {domain.name}
                         </span>
@@ -291,8 +289,8 @@ export function DomainsSection({
         onSave={onSave}
         onReset={onReset}
         error={error}
-        idleNote="Saving replaces your complete domain selection."
-        saveLabel="Save domains"
+        idleNote="Saving replaces your complete topic selection."
+        saveLabel="Save topics"
       />
     </SectionCard>
   );

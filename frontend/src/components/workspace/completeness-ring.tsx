@@ -14,7 +14,7 @@ const SIZES = {
   lg: { box: "size-40", text: "text-4xl", sub: "text-[10px]" },
 } as const;
 
-/** SVG progress ring showing how many of the 11 profile signals are saved. */
+/** SVG progress ring showing how many profile details are saved. */
 export function CompletenessRing({
   percent,
   completed,
@@ -32,7 +32,7 @@ export function CompletenessRing({
   return (
     <div
       role="img"
-      aria-label={`${completed} of ${total} profile signals saved (${clamped}%)`}
+      aria-label={`${completed} of ${total} profile details saved (${clamped}%)`}
       className={cn(
         "relative grid shrink-0 place-items-center rounded-full",
         styles.box,
@@ -98,7 +98,7 @@ export function CompletenessRing({
             styles.sub,
           )}
         >
-          {completed}/{total} signals
+          {completed}/{total} details
         </span>
       </div>
     </div>

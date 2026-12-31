@@ -6,7 +6,7 @@ import { RegisterForm } from "@/components/auth/register-form";
 export const metadata: Metadata = {
   title: "Create account",
   description:
-    "Create a ProjectScout account and build your academic profile in minutes.",
+    "Create a ProjectScout account and start finding projects that fit you.",
 };
 
 export default function RegisterPage() {
