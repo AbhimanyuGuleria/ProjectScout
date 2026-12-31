@@ -413,10 +413,47 @@ return HTTP 422 with `location = ["body", "domain_ids"]` and
 `One or more selected domains do not exist.`, leaving prior selections
 unchanged. Response: `{"domains": [...]}` in canonical order.
 
-## 6. Search Endpoints (Phase 5)
+## 6. Search Endpoints
 
-Both search endpoints require an authenticated session. They are consumed by
-`/workspace/search` and return the same response shape.
+All endpoints here require an authenticated session. `POST /search/discover`
+queues live source discovery; `POST /search` runs ranked search over stored
+projects; `GET /search/{query_id}` replays an owned search.
+
+### `POST /api/v1/search/discover`
+
+Requires an authenticated session plus the CSRF header and allowed `Origin`.
+Queues live source search jobs for the caller before ranked search runs. The
+frontend calls this, polls the returned jobs through `GET /api/v1/jobs/{job_id}`,
+then calls `POST /api/v1/search`.
+
+Request body (`extra="forbid"`):
+
+```json
+{"query": "medical image classification", "limit": 8}
+```
+
+- `query`: trimmed string, 2–300 characters.
+- `limit`: integer 1–20, default 8 (per source).
+
+Response (`202`, `DiscoveryResponse`):
+
+```json
+{
+  "query": "medical image classification",
+  "jobs": [
+    {"id": "…", "source": "github", "job_type": "github_search", "status": "queued"},
+    {"id": "…", "source": "arxiv", "job_type": "arxiv_search", "status": "queued"},
+    {"id": "…", "source": "huggingface", "job_type": "huggingface_search", "status": "queued"}
+  ]
+}
+```
+
+Each job is owned by the authenticated user, has priority 10, and uses an
+hourly idempotency key per source/query/limit so repeated clicks in the same
+hour reuse the queued job. When the worker finishes a source job it enriches
+and embeds the newly ingested projects (best-effort; details recorded in the
+job `result.enrichment` / `result.embeddings`). Rate limit: same per-user
+`search` bucket as `POST /search`.
 
 ### `POST /api/v1/search`
 
@@ -465,8 +502,9 @@ Response (`SearchResponse`):
 - `results`: ordered by `rank_position` with `id`, `final_score`,
   `score_contributions` (ten component scores/weights/contributions, statuses,
   active weight total, keyword query/matched terms, source facts), deterministic
-  `explanation`, and `project` (source facts, sources with `retrieved_at`,
-  derived tags, and heuristic enrichment kept distinct).
+  `explanation`, plain-language `match_reasons` (why this project matches the
+  student), and `project` (source facts, sources with `retrieved_at`, derived
+  tags, and heuristic enrichment kept distinct).
 
 Rate limit: per authenticated user, `SEARCH_RATE_LIMIT_REQUESTS=30` per
 `SEARCH_RATE_LIMIT_WINDOW_SECONDS=60` fixed window (bucket
@@ -503,6 +541,25 @@ Records a view for the authenticated user and returns HTTP `201` with
 `{id, project_id, viewed_at}`. Unknown projects return `404`. Rate limited per
 user (`PROJECT_VIEW_RATE_LIMIT_REQUESTS=120` per
 `PROJECT_VIEW_RATE_LIMIT_WINDOW_SECONDS=60`).
+
+### `POST /api/v1/projects/{project_id}/improve`
+
+Requests optional grounded AI suggestions for an owned/stored project
+("Improve this project"). Returns `{project_id, content: {overview,
+suggested_features, improvements, suggested_technologies}, provider, model,
+generated_at}`. The prompt includes only stored project fields (title,
+description, tags, sources metadata) with no user PII; output is validated
+strictly (no URL keys/text, bounded lengths) and any provider/URL failure
+returns `502 AI_INVALID_OUTPUT`. When AI is disabled returns `503 AI_DISABLED`
+with a friendly message before consuming the summary rate limit. Rate limit:
+`SUMMARY_RATE_LIMIT_REQUESTS` per `SUMMARY_RATE_LIMIT_WINDOW_SECONDS`.
+
+### `GET /api/v1/ai/status`
+
+Requires authentication. Returns `{available, provider, model, message}`.
+`available` is `false` when `AI_PROVIDER=disabled` (or provider config is
+incomplete), so the UI can hide AI buttons and show the friendly `message`
+rather than a raw error.
 
 ### Saved projects
 
@@ -612,8 +669,9 @@ Requires authentication. Returns job metadata (`id`, `job_type`, `status`,
 `payload`, `priority`, `attempts`, `max_attempts`, `idempotency_key`,
 timestamps/lease fields, `result`, and error fields) only when the job's
 `user_id` belongs to the current user. Jobs owned by another user, system jobs
-with no owner, and unknown IDs return `404 NOT_FOUND`. No HTTP endpoint creates
-jobs yet; operators enqueue them with the CLI/worker surface described below.
+with no owner, and unknown IDs return `404 NOT_FOUND`. Discovery jobs created by
+`POST /search/discover` are owned by the caller and polled here; operators can
+also enqueue jobs with the CLI/worker surface described below.
 
 ## 10. Implemented Rate Limits (Phases 2, 5, and 6)
 
@@ -628,7 +686,7 @@ shared across API instances. Auth defaults use a 15-minute window
 | `POST /auth/verify-email` | client IP | `VERIFY_EMAIL_RATE_LIMIT_IP=30` |
 | `POST /auth/password-reset/request` | client IP + normalized account email | `PASSWORD_RESET_RATE_LIMIT_IP=20`, `PASSWORD_RESET_RATE_LIMIT_ACCOUNT=5` |
 | `POST /auth/password-reset/confirm` | client IP | `PASSWORD_RESET_CONFIRM_RATE_LIMIT_IP=20` |
-| `POST /search` | authenticated user | `SEARCH_RATE_LIMIT_REQUESTS=30` per `SEARCH_RATE_LIMIT_WINDOW_SECONDS=60` |
+| `POST /search`, `POST /search/discover` | authenticated user (shared `search` bucket) | `SEARCH_RATE_LIMIT_REQUESTS=30` per `SEARCH_RATE_LIMIT_WINDOW_SECONDS=60` |
 | `POST /projects/{id}/views` | authenticated user | `PROJECT_VIEW_RATE_LIMIT_REQUESTS=120` per `PROJECT_VIEW_RATE_LIMIT_WINDOW_SECONDS=60` |
 | `POST /comparisons` | authenticated user | `COMPARISON_RATE_LIMIT_REQUESTS=30` per `COMPARISON_RATE_LIMIT_WINDOW_SECONDS=60` |
 | `POST /comparisons/{id}/summary` | authenticated user (after AI-enabled check) | `SUMMARY_RATE_LIMIT_REQUESTS=10` per `SUMMARY_RATE_LIMIT_WINDOW_SECONDS=3600` |
@@ -644,13 +702,16 @@ not production). The client IP is the TCP peer address unless
 `TRUSTED_PROXY_HOPS` (0–5) is configured, in which case the corresponding
 entry from `X-Forwarded-For` is used when it parses as an IP address.
 
-## 11. Connector, Enrichment, and Embedding CLI / Worker Surface (Not HTTP)
+## 11. Connector, Enrichment, and Embedding CLI / Worker Surface
 
-These commands operate on the backend database and source APIs; they are not
-exposed through FastAPI and have no browser/UI surface yet. All commands print
-JSON to stdout and return a non-zero exit code on failure.
+The student UI triggers live source search through `POST /search/discover` and
+worker jobs. The CLI commands below remain for operators, local debugging, and
+one-command catalog pre-fill. All commands print JSON to stdout and return a
+non-zero exit code on failure.
 
 ```text
+python -m app.cli prefill [--query QUERY ...] [--limit N]
+
 python -m app.cli fetch github OWNER REPO
 python -m app.cli fetch arxiv ID [ID ...]
 python -m app.cli fetch huggingface {model,dataset,space} REPO_ID
@@ -671,6 +732,17 @@ python -m app.cli embed [--project UUID ...] [--limit N] [--force]
   on a cache miss, calls only the source's allowlisted HTTPS API host, parses
   and validates the response, and upserts normalized records into
   `projects`/`project_sources` without modifying enrichment fields.
+- **Deduplication:** upserts merge by normalized source URL or high-similarity
+  normalized title across sources (`SequenceMatcher >= 0.92` on titles of at
+  least 8 characters, or exact normalized match of at least 4 characters). A
+  merged source is attached as a new `project_sources` row without overwriting
+  stored project facts; results report `created: false`.
+- **Pre-fill (`prefill`):** runs GitHub/arXiv/Hugging Face model+dataset
+  searches for the given queries (defaults: `machine learning`,
+  `computer vision`, `web application`, `data science`; default limit 5),
+  catches per-call errors, then runs enrichment and embedding backfill for the
+  ingested project IDs. Prints a JSON summary; exits non-zero only if every
+  source errored and nothing was ingested.
 - **Success output:** fetch/search print a `ConnectorOutcome` JSON object:
   `source`, `resource`, `params`, `retrieved_at`, `from_cache`, `count`, and
   `records` (each with `project_id`, `project_source_id`, `source`,
@@ -723,16 +795,16 @@ All planned MVP HTTP routes from the original design are implemented; there are
 no placeholder or design-target routes left in the API surface. Remaining
 operational boundaries are deliberate:
 
-- Connector fetch/search/ingest and enrichment/embedding backfills are
-  CLI/worker surfaces only; there is no HTTP or browser screen for triggering
-  source ingestion or enqueueing jobs.
+- Live discovery is exposed through `POST /search/discover` plus the worker;
+  lower-level connector fetch/search/enqueue commands remain CLI-only.
 - Gap reports and roadmaps are synchronous deterministic computations; they are
   not job-backed, and `include_ai_narrative` currently reports
   `ai_status="unavailable"` rather than calling a provider.
-- The optional grounded AI seam is wired into comparison summaries only, with
-  `AI_PROVIDER=disabled` as the default returning `503 AI_DISABLED`.
-- Cross-source/fuzzy deduplication, retention cleanup, and public catalog
-  browsing remain future work.
+- The optional grounded AI seam is wired into comparison summaries and project
+  improvement suggestions, with `AI_PROVIDER=disabled` as the default returning
+  `503 AI_DISABLED` while `GET /ai/status` reports availability.
+- Retention cleanup remains future work; cross-source/fuzzy deduplication is
+  implemented in connector upserts.
 
 ## 13. Pagination, Limits, and Rate Controls
 

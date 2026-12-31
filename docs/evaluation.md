@@ -6,13 +6,16 @@ offline connector fixtures, the Phase 9 golden-query fixture, adversarial AI
 grounding/URL-injection tests, an external Phase 3 browser axe-core QA record,
 and frontend lint/typecheck/Vitest/production-build gates.
 
-Current gate totals recorded in [progress.md](progress.md): **243 backend unit
-tests + 68 PostgreSQL integration tests = 311 backend tests**; **66 Vitest unit
-tests across 4 files**; Ruff format/lint, strict mypy (`73` source files),
-frontend ESLint/strict TypeScript, and a **16/16 route** Next.js production
-build all pass. Integration tests use the deterministic hashing embedding
-provider, mocked SMTP transports, and stub AI providers; live source/LLM/SMTP
-calls are not part of CI. A separate real local CPU BGE benchmark on 23
+Current gate totals: **244 backend unit tests + 75 PostgreSQL integration
+tests = 319 backend tests**; **88 Vitest unit tests across 6 files**; Ruff
+lint, strict mypy (`74` source files), frontend ESLint/strict TypeScript, and a
+**16-route** Next.js production build all pass. Integration tests use the
+deterministic hashing embedding provider, mocked connector HTTP transports,
+mocked SMTP transports, and stub AI providers; live source/LLM/SMTP calls are
+not part of CI. Coverage includes the live-discovery flow (`POST /search/discover`
+→ worker source jobs → enrich/embed → ranked `POST /search`), cross-source
+deduplication, the `prefill` CLI, AI status/project-improvement validation, and
+production email config guards. A separate real local CPU BGE benchmark on 23
 ingested records is recorded in [live-eval-report.md](live-eval-report.md).
 
 ## 1. Evaluation Goals
@@ -35,7 +38,7 @@ ingested records is recorded in [live-eval-report.md](live-eval-report.md).
 | Backend integration | PostgreSQL + pgvector extension, migration upgrade/downgrade/model-parity, constraint/index behavior, generated full-text search and pgvector queries, auth/session/verification/reset flows, CSRF/origin enforcement, rate limits, profile/skills/domains isolation, taxonomy APIs and idempotent seeding, connector cache/provenance/dedup/errors, job worker claiming/leases/retries, connector CLI JSON output, enrichment/embedding backfill and jobs, hybrid RRF search/filter/validation/ownership/persistence, Phase 6 every project/saved/comparison/AI-summary flow, Phase 7 reports/roadmaps, Phase 8 dashboard and owner-scoped job polling | Runs on every PR with `pgvector/pgvector:pg16` service (68 tests). |
 | Connector fixtures | Committed JSON/XML payloads for GitHub repository/search, arXiv feed/empty feed, and Hugging Face model/search; mocked HTTP transports exercise parsing, validation, rate-limit/backoff, provenance/`retrieved_at`, and deduplication without live network calls | Offline; fixture files are committed. Optional live smoke tests are non-gating and not run in CI. |
 | API/contract | Auth, validation, error codes, ownership checks, CSRF/cookie behavior, search/project/saved/comparison/summary/report/roadmap/dashboard/job contracts and evidence labels | Integration/contract tests with isolated database state. |
-| Frontend | ESLint, strict TypeScript, production build, 66 Vitest unit tests for the API client, validation, profile logic, labels, and search helpers, plus external desktop/mobile Chrome QA with axe-core scans for Phase 3 screens (later Phase 5–8 screens verified by static gates/unit tests/build, browser QA not rerun). | Runs on every PR; browser QA is external and not yet an in-repo gate. |
+| Frontend | ESLint, strict TypeScript, production build, 88 Vitest unit tests for the API client, validation, profile logic, search/source helpers, natural-language search parsing, and discovery polling, plus external desktop/mobile Chrome QA with axe-core scans for Phase 3 screens (later screens verified by static gates/unit tests/build, browser QA not rerun). | Runs on every PR; browser QA is external and not yet an in-repo gate. |
 | End-to-end | Integration journeys cover register/login, verify/reset with capturing delivery, profile, search/replay, project detail/views, save, compare, grounded stub AI summary, reports/roadmaps, dashboard, and job polling | Seeded dedicated test DB and stub AI/capturing delivery adapters; no production data. |
 | Evaluation harness | Golden-query retrieval/ranking metrics, AI grounding/URL-rejection checks, prompt-injection fixtures | Runs in unit tests and before releases; reports/results archived in docs. |
 | Infrastructure | Compose config validation, Docker image build, health/readiness probes, migration run | CI and deployment checks (Compose runtime not yet executed locally; see progress). |
@@ -273,10 +276,10 @@ Implemented and covered through Phase 4:
 Not yet measured:
 
 - Deduplication precision/recall on a labeled sample of overlapping real
-  records (only exact-key fixtures and the 23-record live catalog benchmark are
-  verified).
-- Cross-source or fuzzy duplicate detection (for example the same project on
-  GitHub and Hugging Face); currently out of scope and unimplemented.
+  records. Cross-source/fuzzy duplicate detection is implemented (normalized URL
+  and high-similarity normalized-title merging plus exact per-source identity)
+  and covered by deterministic fixtures, but real-world overlap precision/
+  recall has not been measured.
 - Automated live source smoke checks are non-gating and not run in CI. The
   local catalog benchmark ingested real records through the connectors, but
   validate live API schemas manually in a network-enabled environment before
@@ -285,10 +288,10 @@ Not yet measured:
 ## 7. Frontend and UX Evaluation
 
 - Static gates: lint, strict TypeScript, production build.
-- Unit coverage (66 tests / 4 files) of API client transport/CSRF/session
-  expiry, validation, profile draft/completeness, labels, search helper/filter
-  drafts, component ordering/contributions, attribution/link safety, and
-  link-rendering rules.
+- Unit coverage (88 tests / 6 files) of API client transport/CSRF/session
+  expiry, validation, profile draft/completeness, search/source helpers,
+  natural-language search parsing, discovery polling/timeout/partial failure,
+  attribution/link safety, and link-rendering rules.
 - Accessibility checks (keyboard navigation, focus, labels, contrast) were run
   manually with axe-core on Phase 3 screens; later Phase 5–8 UI additions were
   not rerun through browser QA in this verification pass.

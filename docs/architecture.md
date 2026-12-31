@@ -255,11 +255,13 @@ backend/
 - **Profile:** `GET /api/v1/me/profile`, `PUT /api/v1/me/profile`,
   `PUT /api/v1/me/skills`, `PUT /api/v1/me/domains` (authenticated; mutations
   CSRF-protected).
-- **Source connectors (Phase 4, CLI/worker only):** GitHub repository fetch and
-  repository search, arXiv ID fetch and paper search, and Hugging Face
-  model/dataset/space fetch and search. Connectors normalize records and ingest
-  `projects`/`project_sources` through the service layer; no HTTP API or
-  frontend exposes connector search/ingest yet.
+- **Source connectors and live discovery:** GitHub repository fetch/search,
+  arXiv ID fetch/search, and Hugging Face model/dataset/space fetch/search.
+  Connectors normalize records and ingest `projects`/`project_sources` through
+  the service layer, merging duplicates across sources. Students trigger live
+  search through `POST /api/v1/search/discover` (owner-scoped worker jobs, polled
+  via `GET /api/v1/jobs/{job_id}`); lower-level fetch/search/enqueue commands
+  remain CLI/operator tools.
 - **Retrieval and ranking (Phase 5):** `POST /api/v1/search` validates a
   trimmed 2–300 character query, limit 1–50, and hard filters, applies
   authenticated CSRF/origin rules and a per-user 30/60 s rate limit, fuses
@@ -301,11 +303,14 @@ backend/
   handles the six connector job types plus `enrich_project`,
   `enrichment_backfill`, `embed_project`, and `embedding_backfill`; it logs
   lifecycle events and a DB/pgvector heartbeat every 30 seconds.
-- **Frontend (Phases 3–11):** Next.js 16 App Router UI covering the landing
-  page, auth flows, workspace dashboard with Activity & Planning Hub, profile
-  builder, search explorer, project detail, saved shortlist, comparisons,
-  gap reports/roadmaps, and honest error/empty/degraded/AI-disabled states.
-  Navigation and landing copy report all 11 phases live.
+- **Frontend (Phases 3–11 plus gap-fix pass):** Next.js 16 App Router UI
+  covering the landing page with natural-language search box, auth flows,
+  workspace dashboard with Activity & Planning Hub, profile builder, search
+  explorer with editable parsed chips and live discovery progress, project
+  detail with grouped stored sources and optional AI improvement suggestions,
+  saved shortlist, comparisons, gap reports/roadmaps, and plain-language
+  error/empty/AI-disabled states. Student-facing copy uses plain language
+  without internal phase/status wording.
 - **Evaluation/deployment (Phases 9–11):** synthetic golden-query evaluation
   fixture and tests, adversarial prompt-injection/URL-rejection coverage,
   `frontend/Dockerfile`, Compose environment passthrough (AI, rate limits,
@@ -455,9 +460,12 @@ Registered job types and payloads:
   enrichment fields and confidence values separate on `projects` and the
   classification tables.
 - AI calls go through one provider interface (`AI_PROVIDER=disabled` by
-  default; comparison summaries only). Structured output is validated by
-  Pydantic, cannot contain URL fields/text, and cites stored comparison
-  evidence IDs only. Deterministic gap reports and roadmaps never call AI.
+  default; comparison summaries and project improvement suggestions). Structured
+  output is validated by Pydantic and cannot contain URL fields/text; comparison
+  summaries cite stored comparison evidence IDs only, and project improvement
+  suggestions are grounded only in stored project fields. `GET /ai/status`
+  reports availability so the UI hides AI actions when disabled. Deterministic
+  comparisons, gap reports, and roadmaps never require AI.
 - The UI turns evidence IDs into links using database records. An AI response
   alone can never create a clickable external URL.
 
@@ -495,7 +503,10 @@ No backend source changed in Phase 3. Later phases added SMTP token delivery,
 source connectors and ingestion, embeddings, hybrid search/ranking, project
 details, saved projects, comparisons with an optional AI summary seam,
 deterministic gap reports and roadmaps, the dashboard, and job polling.
-Retention cleanup, cross-source/fuzzy deduplication, production security
+Live discovery (`POST /api/v1/search/discover` → worker source jobs →
+enrich/embed → ranked `POST /api/v1/search`), the natural-language search box,
+project improvement suggestions, and cross-source/fuzzy deduplication in
+connector upserts were added later. Retention cleanup, production security
 headers, and an in-repo browser E2E/axe suite remain future work.
 
 ## 10. Phase 4 Boundaries (Source Connectors)
@@ -517,7 +528,8 @@ Phase 4: public HTTP endpoints or UI for connector search/ingest, live source
 smoke tests in CI, streaming response bodies, cross-source/fuzzy deduplication,
 retention cleanup, and embedding/retrieval/ranking/AI features. Later phases
 implemented embeddings, retrieval, ranking, project/saved/comparison/planning/
-dashboard/job routes; connector fetch/search/ingest remains CLI/worker-only.
+dashboard/job routes, and live discovery via `POST /search/discover`; the
+lower-level fetch/search/enqueue CLI commands remain operator tools.
 
 ## 11. Phase 5 Boundaries (Retrieval and Ranking)
 
@@ -559,13 +571,15 @@ job polling; deterministic `rule-v1` enrichment via CLI/worker; frontend routes
 for project detail, saved shortlist, comparisons, reports/roadmaps, and the
 Activity & Planning Hub.
 
-Boundaries: comparison summaries are the only AI-seam endpoint; `AI_PROVIDER`
+Boundaries: comparison summaries and `POST /projects/{id}/improve` are the
+AI-seam endpoints (availability is reported by `GET /ai/status`); `AI_PROVIDER`
 defaults to `disabled` and live Ollama/OpenAI/Gemini calls were not exercised in
 automated tests (deterministic stubs are used); `include_ai_narrative` on
 reports/roadmaps reports `ai_status="unavailable"`; reports/roadmaps run
-synchronously and are not job-backed; connector ingestion and job creation have
-no HTTP/UI surface; cross-source/fuzzy deduplication and retention cleanup are
-not implemented.
+synchronously and are not job-backed; live discovery is exposed through
+`POST /search/discover` plus worker jobs, while lower-level connector commands
+remain CLI-only. Cross-source/fuzzy deduplication is implemented in connector
+upserts; retention cleanup is not implemented.
 
 ## 13. Phase 9–11 Boundaries (Evaluation, Deployment, Portfolio)
 

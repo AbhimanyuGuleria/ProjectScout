@@ -13,7 +13,11 @@ RUN groupadd --system projectscout \
 COPY pyproject.toml README.md ./
 COPY app ./app
 
-RUN pip install --upgrade pip && pip install .
+# Set INSTALL_EMBEDDINGS=true to bake the optional sentence-transformers
+# runtime into the image for local semantic embeddings (~2 GB larger).
+ARG INSTALL_EMBEDDINGS=false
+RUN pip install --upgrade pip \
+    && if [ "$INSTALL_EMBEDDINGS" = "true" ]; then pip install ".[embeddings]"; else pip install .; fi
 
 # Migration environment used by the Compose `migrate` service and release steps.
 COPY alembic.ini ./

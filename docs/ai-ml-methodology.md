@@ -39,13 +39,15 @@ deterministic hashing provider and stub AI providers.
 - **Model:** `BAAI/bge-small-en-v1.5` via local `sentence-transformers`
   (`EMBEDDING_PROVIDER=sentence_transformers`, the default). The provider
   imports the ML runtime lazily; `sentence-transformers`, `torch`, and `numpy`
-  are optional and are **not** installed in the slim backend image by default.
-  Missing runtime or model load/encode failures raise `EmbeddingError`
-  (`EMBEDDING_DEPENDENCY_MISSING`, `EMBEDDING_MODEL_LOAD_FAILED`,
-  `EMBEDDING_ENCODE_FAILED`, `EMBEDDING_INVALID_VECTOR`).
-- **Real CPU benchmark:** the local backend venv has the optional
-  `sentence-transformers`/`torch` runtime and a 23-record live catalog benchmark
-  comparing cached `BAAI/bge-small-en-v1.5` against hashing is recorded in
+  are optional, declared as the `embeddings` extra (`pip install -e
+  ".[embeddings]"` or the Compose `INSTALL_EMBEDDINGS=true` build arg), and are
+  **not** installed in the default slim backend image. Missing runtime or model
+  load/encode failures raise `EmbeddingError` (`EMBEDDING_DEPENDENCY_MISSING`,
+  `EMBEDDING_MODEL_LOAD_FAILED`, `EMBEDDING_ENCODE_FAILED`,
+  `EMBEDDING_INVALID_VECTOR`).
+- **Real CPU benchmark:** a 23-record live catalog benchmark measured with the
+  optional `sentence-transformers`/`torch` runtime compares cached
+  `BAAI/bge-small-en-v1.5` against hashing and is recorded in
   [live-eval-report.md](live-eval-report.md) (warm CPU p50 ~526 ms; ~28 s cold
   load; 23/23 384-dim embeddings stored). It is a small latency/top-result
   observation, not a human-judged relevance evaluation.

@@ -109,9 +109,12 @@ implemented.
 Phase 4 security limitations: live source API smoke tests were not run; tokens
 are not validated or rotated automatically and GitHub App authentication is not
 implemented; response-size enforcement happens after the body is read; CLI and
-worker surfaces are operational/backend-only without end-user authentication or
-public HTTP endpoints; no retention cleanup runs yet; deduplication is exact
-per-source identity (no cross-source fuzzy matching). See
+worker surfaces are operational/backend-only without end-user authentication;
+live user-triggered discovery goes through the authenticated, CSRF-protected,
+owner-scoped `POST /search/discover` and `GET /jobs/{job_id}` routes; no
+retention cleanup runs yet; deduplication combines exact per-source identity
+with normalized-URL and high-similarity normalized-title merging across sources
+during ingestion. See
 [progress.md](progress.md) for verification and limits.
 
 ## 6. Search, Embedding, and Ranking Security (Phase 5)
@@ -147,7 +150,7 @@ needs the evaluation work in [evaluation.md](evaluation.md).
 | Prompt-injection handling | Stored project/source text is wrapped in explicit data delimiters with instructions to treat it as untrusted data and emit JSON only; no tools/browsing are offered. Unit/eval fixtures include adversarial injection text and URL exfiltration attempts. |
 | Deterministic planning | Gap reports classify requirements as matched/missing/uncertain without assuming unlisted skills; roadmaps are five fixed phases with heuristic hour/week labels, checkpoints, evidence IDs, and zero generated external URLs. `include_ai_narrative=true` marks AI status unavailable rather than pretending a call succeeded. |
 | Evidence and links | Comparison/report/roadmap evidence metadata (source URLs/`retrieved_at`) is resolved from stored database records only; frontend renders stored URLs with `http(s)` validation and safe `rel` attributes. |
-| Job polling | `GET /api/v1/jobs/{job_id}` requires auth and matches the job's nullable `user_id` to the caller; system jobs with no owner are hidden (`404`). No HTTP job-creation endpoint exists. |
+| Job polling and discovery | `GET /api/v1/jobs/{job_id}` requires auth and matches the job's nullable `user_id` to the caller; system jobs with no owner are hidden (`404`). `POST /api/v1/search/discover` is the only HTTP job-creation surface: authenticated, CSRF/origin protected, search-bucket rate limited, and it creates only owner-scoped source-search jobs with hourly idempotency keys. |
 | Enrichment provenance | `rule-v1` derived tags store derivation method/confidence separate from source facts and never overwrite connector facts. |
 
 Phase 6–8 security limitations: live Ollama/OpenAI-compatible/Gemini calls were
@@ -274,6 +277,6 @@ input bounds; live SMTP delivery is tested with mocks only.
 - Live SMTP delivery, live hosted AI providers, and live source API behavior
   are verified only through mocks/unit/integration tests and should be smoke
   tested with real credentials before launch.
-- Cross-source/fuzzy deduplication, account deletion/MFA/email-change flows,
-  production dependency/container scanning, backup restore drills, and an
-  in-repo browser E2E/axe gate remain future work.
+- Account deletion/MFA/email-change flows, production dependency/container
+  scanning, backup restore drills, and an in-repo browser E2E/axe gate remain
+  future work.

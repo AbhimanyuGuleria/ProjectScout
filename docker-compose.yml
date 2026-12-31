@@ -1,5 +1,12 @@
 name: projectscout
 
+# Shared backend build configuration. Set INSTALL_EMBEDDINGS=true in .env to
+# include the optional sentence-transformers runtime in the image.
+x-backend-build: &backend-build
+  context: ./backend
+  args:
+    INSTALL_EMBEDDINGS: ${INSTALL_EMBEDDINGS:-false}
+
 x-backend-env: &backend-env
   APP_ENV: development
   LOG_LEVEL: INFO
@@ -16,9 +23,10 @@ x-backend-env: &backend-env
   SMTP_PASSWORD: ${SMTP_PASSWORD:-}
   SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-no-reply@projectscout.example}
   SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
-  # Phase 5 embeddings, retrieval, and ranking. The default
-  # `sentence_transformers` provider needs the optional ML runtime; without it
-  # search degrades to keyword-only and embedding jobs fail clearly.
+  # Embeddings, retrieval, and ranking. The default `sentence_transformers`
+  # provider needs the optional ML runtime: build with INSTALL_EMBEDDINGS=true
+  # (or `pip install -e ".[embeddings]"` outside Docker). Without it, search
+  # still returns keyword-ranked results and embedding jobs fail clearly.
   EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-sentence_transformers}
   EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
   EMBEDDING_MODEL_REVISION: ${EMBEDDING_MODEL_REVISION:-main}
@@ -78,8 +86,7 @@ services:
 
   # One-shot release step: apply migrations, then idempotently seed the taxonomy.
   migrate:
-    build:
-      context: ./backend
+    build: *backend-build
     restart: "no"
     command: sh -c "alembic upgrade head && python -m app.cli seed-taxonomy"
     environment:
@@ -91,8 +98,7 @@ services:
         condition: service_healthy
 
   api:
-    build:
-      context: ./backend
+    build: *backend-build
     restart: unless-stopped
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     environment:
@@ -123,8 +129,7 @@ services:
       start_period: 10s
 
   worker:
-    build:
-      context: ./backend
+    build: *backend-build
     restart: unless-stopped
     command: python -m app.worker
     environment:
