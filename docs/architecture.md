@@ -1,16 +1,16 @@
 # Architecture
 
-**Status:** Baseline architecture. Phase 1 implements the runtime foundation;
-Phase 2 implements the 30-table schema, Alembic migrations, taxonomy seeding,
-email/password auth with cookie sessions and CSRF protection, student profile
-services, and database-backed auth rate limits; Phase 3 adds the Next.js
-frontend foundation; Phase 4 implements GitHub, arXiv, and Hugging Face source
-connectors with PostgreSQL payload caching, source rate limits,
-provenance-preserving ingestion, a durable job worker, and offline fixtures;
-and Phase 5 implements local embeddings, pgvector + full-text RRF retrieval, a
-deterministic ten-component weighted ranker, the search API, and the search UI.
-AI features (summaries, gap analysis, roadmaps), project detail pages, saved
-projects, and comparisons remain planned.
+**Status:** All 11 roadmap phases are implemented. The architecture comprises
+the FastAPI modular monolith and durable PostgreSQL worker, the 30-table
+PostgreSQL 16 + pgvector schema in one reversible migration, cookie/CSRF auth
+and profiles, source connectors with caching and provenance, deterministic
+embeddings with hybrid RRF retrieval and a ten-component ranker, project detail
+and saved projects, deterministic comparison matrices with an optional grounded
+AI summary seam (`AI_PROVIDER=disabled` by default), deterministic gap reports
+and five-phase roadmaps, a live owner-scoped workspace dashboard, job polling,
+and the Next.js 16 frontend covering landing/auth/workspace flows. See
+[progress.md](progress.md) for verification evidence and honest environment
+boundaries.
 
 ## 1. System Context
 
@@ -38,8 +38,7 @@ flowchart LR
     API -->|"SQL / asyncpg"| DB
     Worker -->|"SQL / job claiming"| DB
     Worker -->|"connector calls"| Sources
-    Worker -->|"validated structured output"| AI
-    API -->|"optional structured output"| AI
+    API -->|"optional validated summary output"| AI
 ```
 
 Canonical source file: [`diagrams/system-architecture.mmd`](diagrams/system-architecture.mmd).
@@ -57,7 +56,7 @@ Canonical source file: [`diagrams/system-architecture.mmd`](diagrams/system-arch
 | Enumerations | VARCHAR columns with generated `CHECK` constraints | Reversible migrations without native-enum type churn. |
 | Embeddings | `BAAI/bge-small-en-v1.5`, local SentenceTransformers, 384 dimensions | Free local inference, good small-model retrieval quality, stable vector size. |
 | Retrieval | pgvector cosine + PostgreSQL FTS, fused with RRF, then weighted ranker | Semantic and lexical recall with deterministic, tunable final ranking. |
-| AI | Provider interface: Ollama by default; OpenAI-compatible; Gemini; disabled | Local/free default, optional hosted quality, AI can be turned off without breaking core features. |
+| AI | Provider interface: `disabled` by default; optional Ollama, OpenAI-compatible, or Gemini | AI can be turned off without breaking deterministic features; hosted/local providers are opt-in server-side configuration. |
 | Local runtime | Docker Compose: `db`, one-shot `migrate`, `api`, `worker`; Next.js runs on host | Simple reproducible backend stack; frontend dev server and Vercel deployment share the same Next.js code. |
 | Production direction | Vercel frontend + Docker-hosted FastAPI + managed PostgreSQL with pgvector | Managed edge frontend, controlled backend container, managed database operations. |
 
@@ -75,9 +74,9 @@ Canonical source file: [`diagrams/system-architecture.mmd`](diagrams/system-arch
   source directory `backend/app` mounted read-only; starts after `db` is healthy
   and `migrate` completes successfully.
 - `worker`: same image, command `python -m app.worker`; same dependency on `db`
-  and `migrate`. It claims queued connector jobs (`FOR UPDATE SKIP LOCKED`),
-  leases/retries them, runs the registered connector handlers using the same
-  source service as the CLI, and logs database/pgvector heartbeats. With no
+  and `migrate`. It claims queued jobs (`FOR UPDATE SKIP LOCKED`),
+  leases/retries them, runs connector, enrichment, and embedding handlers using
+  the same services as the CLI, and logs database/pgvector heartbeats. With no
   queued jobs it idles and heartbeats.
 - `frontend`: `npm run dev` on the host; rewrites `/api/v1/*` to
   `BACKEND_URL` (default `http://localhost:8000`).
@@ -174,8 +173,8 @@ backend/
 │       └── 0001_initial_schema.py   30-table initial schema (reversible)
 ├── app/
 │   ├── main.py               App factory, lifespan, middleware, routers
-│   ├── worker.py             Job claiming/leasing/retry loop, connector + embedding handlers
-│   ├── cli.py                check-db, seed-taxonomy, fetch, search, enqueue, embed
+│   ├── worker.py             Job claiming/leasing/retry loop, connector/enrichment/embedding handlers
+│   ├── cli.py                check-db, seed-taxonomy, fetch, search, enqueue, enrich, embed
 │   ├── connectors/           Source connector contracts/HTTP client, GitHub, arXiv, Hugging Face
 │   ├── core/
 │   │   ├── config.py         Settings, production guards
@@ -201,37 +200,47 @@ backend/
 │   │   │                     project_views, project_comparisons, comparison_projects,
 │   │   │                     generated_roadmaps, analysis_reports
 │   │   └── operations.py     jobs, connector_cache, rate_limit_counters
-│   ├── schemas/              health, auth, taxonomy, profile, search Pydantic models
+│   ├── schemas/              health, auth, taxonomy, profile, search, projects,
+│   │                         planning, and dashboard Pydantic models
 │   ├── services/
 │   │   ├── auth.py           Register/login/session/verify/reset logic
-│   │   ├── token_delivery.py Token delivery protocol, no-op, dev logging adapter
+│   │   ├── token_delivery.py No-op, dev-log, and SMTP token delivery adapters
 │   │   ├── profile.py        Profile, skills, and domain services
 │   │   ├── taxonomy.py       Public taxonomy queries
-│   │   ├── rate_limit.py     Fixed-window DB rate limiter (auth + per-user search)
+│   │   ├── rate_limit.py     Fixed-window DB limiter (auth + per-user Phase 5/6 scopes)
 │   │   ├── connectors.py     Cache, source rate limits, provenance ingestion, fetch/search flows
-│   │   ├── jobs.py           Idempotent job enqueue and JSON serialization
+│   │   ├── jobs.py           Idempotent job enqueue (optional owner) and JSON serialization
+│   │   ├── enrichment.py     Deterministic rule-v1 enrichment/tagging + backfill
 │   │   ├── embeddings.py     Local BGE/hashing providers, document composition, backfill
 │   │   ├── retrieval.py      pgvector cosine + PostgreSQL FTS candidates and RRF fusion
 │   │   ├── ranking.py        Deterministic ten-component weighted ranker + explanations
-│   │   └── search.py         Search validation, orchestration, persistence, owner reads
+│   │   ├── search.py         Search validation, orchestration, persistence, owner reads
+│   │   ├── projects.py       Project detail, view tracking, saved projects
+│   │   ├── comparisons.py    Deterministic matrices, evidence registry, grounded AI summaries
+│   │   ├── ai.py             Provider seam, prompts, structured-output validation, URL guards
+│   │   ├── planning.py       Gap analysis reports and five-phase learning roadmaps
+│   │   └── dashboard.py      Owner-scoped live counts and recent activity
 │   └── api/
 │       ├── deps.py           Settings/DB/session/auth/CSRF/origin/client-IP deps
 │       └── v1/
 │           ├── router.py     Version 1 router aggregation
-│           └── endpoints/    health, auth, taxonomy, profile, search
+│           └── endpoints/    health, auth, taxonomy, profile, dashboard, jobs,
+│                             search, projects, saved_projects, comparisons,
+│                             analysis_reports, roadmaps
 ├── tests/
 │   ├── unit/                 Config, security, schemas, deps, delivery, seed data,
 │   │                         connector HTTP/parsers, worker helpers, embeddings,
-│   │                         retrieval/RRF, ranking, search schemas
+│   │                         retrieval/RRF, ranking, search schemas, enrichment,
+│   │                         comparisons/AI validation, planning, evaluation
 │   ├── integration/          Migrations, auth, CSRF, rate limits, profile, taxonomy,
-│   │                         connectors, jobs/worker, connector CLI, embeddings,
-│   │                         hybrid search/filters/ownership replays
-│   └── fixtures/connectors/  Committed offline GitHub/arXiv/Hugging Face payloads
+│   │                         connectors, jobs/worker, CLI, enrichment/embeddings,
+│   │                         search, Phase 6–8 project/comparison/planning/dashboard flows
+│   └── fixtures/             Offline connector payloads and golden-query evaluation fixture
 ├── Dockerfile                Python 3.12 slim + alembic.ini/alembic for release step
 └── pyproject.toml / uv.lock  Dependencies, tools, dev/localdb extras
 ```
 
-### Implemented surface through Phase 5
+### Implemented surface through Phase 11
 
 - **System:** `GET /health`, `GET /api/v1/health` (liveness);
   `GET /ready`, `GET /api/v1/ready` (PostgreSQL + `vector` readiness, 503 with
@@ -265,24 +274,51 @@ backend/
   `project_embeddings` keyed by model/config, defaults to local
   `BAAI/bge-small-en-v1.5` via optional `sentence-transformers`, and offers a
   deterministic `hashing` provider for offline tests (rejected in production).
+- **Projects, saved projects, comparisons, AI seam (Phase 6):**
+  `GET /api/v1/projects/{project_id}`, `POST /api/v1/projects/{project_id}/views`,
+  owner-scoped `/api/v1/saved-projects`, 2–4 project deterministic comparison
+  matrices at `/api/v1/comparisons`, and an optional grounded summary endpoint
+  (`POST /api/v1/comparisons/{comparison_id}/summary`). The provider seam
+  supports `disabled`, `ollama`, `openai_compatible`, and `gemini`; disabled
+  returns `503 AI_DISABLED`. Summaries are Pydantic-validated, reject URL
+  fields/text, verify project and evidence IDs against stored records, and
+  record completed/failed status with provider metadata.
+- **Planning (Phase 7):** owner-scoped deterministic `/api/v1/analysis-reports`
+  (matched/missing/uncertain gap classification) and `/api/v1/roadmaps`
+  (ordered five-phase heuristic plans with checkpoints and evidence IDs), each
+  supporting list/read/create/delete with zero invented course links.
+- **Dashboard and job polling (Phase 8):** `GET /api/v1/me/dashboard` provides
+  live owner-scoped counts plus recent searches/views;
+  `GET /api/v1/jobs/{job_id}` returns job metadata only for jobs owned by the
+  caller. Deterministic `rule-v1` enrichment runs via `enrich` CLI and
+  `enrich_project`/`enrichment_backfill` jobs.
 - **CLI:** `python -m app.cli check-db`, `seed-taxonomy`,
   `fetch github|arxiv|huggingface`, `search github|arxiv|huggingface`,
-  `enqueue`, and `embed [--project UUID ...] [--limit N] [--force]` (JSON
-  output; non-zero exit on failure).
+  `enqueue`, `enrich [--project UUID ...] [--limit N] [--force]`, and
+  `embed [--project UUID ...] [--limit N] [--force]` (JSON output; non-zero exit
+  on failure).
 - **Worker:** `python -m app.worker` claims/leases/retries queued jobs and
-  handles the six connector job types plus `embed_project` and
-  `embedding_backfill`; it logs lifecycle events and a DB/pgvector heartbeat
-  every 30 seconds.
-- **Frontend (Phase 5 addition):** `/workspace/search` provides the query form,
-  hard-filter panel, loading/empty/error/degraded states, and result cards with
-  score breakdowns, provenance links, derived tags, and heuristic enrichment
-  kept visually separate. Workspace navigation and overview now mark Phases 1–5
-  live and Phase 6+ planned.
+  handles the six connector job types plus `enrich_project`,
+  `enrichment_backfill`, `embed_project`, and `embedding_backfill`; it logs
+  lifecycle events and a DB/pgvector heartbeat every 30 seconds.
+- **Frontend (Phases 3–11):** Next.js 16 App Router UI covering the landing
+  page, auth flows, workspace dashboard with Activity & Planning Hub, profile
+  builder, search explorer, project detail, saved shortlist, comparisons,
+  gap reports/roadmaps, and honest error/empty/degraded/AI-disabled states.
+  Navigation and landing copy report all 11 phases live.
+- **Evaluation/deployment (Phases 9–11):** synthetic golden-query evaluation
+  fixture and tests, adversarial prompt-injection/URL-rejection coverage,
+  `frontend/Dockerfile`, Compose environment passthrough (AI, rate limits,
+  SMTP), production/security checklists, and
+  [live-eval-report.md](live-eval-report.md) recording a real local BGE CPU
+  benchmark.
 - **Schema:** 30 tables via Alembic revision `0001_initial_schema`; seed
-  taxonomy counts 8/34/29/8/60 terms and 53/96 mappings. Phases 4 and 5 reuse
-  the existing `jobs`, `connector_cache`, `projects`, `project_sources`,
-  `project_embeddings`, `search_queries`, `search_results`, and
-  `rate_limit_counters` tables; no new migration was added.
+  taxonomy counts 8/34/29/8/60 terms and 53/96 mappings. Phases 4–11 reuse the
+  existing schema tables (`jobs`, `connector_cache`, `projects`,
+  `project_sources`, `project_embeddings`, `search_queries`, `search_results`,
+  `saved_projects`, `project_views`, `project_comparisons`,
+  `comparison_projects`, `analysis_reports`, `generated_roadmaps`, and
+  `rate_limit_counters`); no additional migration was added.
 
 See [api.md](api.md) for request/response contracts and [database.md](database.md)
 for schema details.
@@ -305,7 +341,7 @@ for schema details.
 | `PASSWORD_RESET_TTL_SECONDS` | `3600` (1 hour) | Password-reset token lifetime; minimum 60. |
 | `AUTH_DEV_LOG_TOKENS` | `false` | Logs raw verification/reset tokens in non-production only; refused when `APP_ENV=production`. |
 | `TRUSTED_PROXY_HOPS` | `0` | Number of trusted reverse proxies for `X-Forwarded-For` client IP resolution in rate limiting (`0..5`). |
-| `RATE_LIMIT_ENABLED` | `true` | Master switch for auth rate limits (tests/local tuning only). |
+| `RATE_LIMIT_ENABLED` | `true` | Master switch for database-backed rate limits across auth and per-user search/view/comparison/summary scopes (tests/local tuning only). |
 | `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `900` (15 minutes) | Fixed window length; minimum 1. |
 | `LOGIN_RATE_LIMIT_ACCOUNT` | `10` | Per-account login attempts per window. |
 | `LOGIN_RATE_LIMIT_IP` | `60` | Per-IP login attempts per window. |
@@ -314,6 +350,9 @@ for schema details.
 | `PASSWORD_RESET_RATE_LIMIT_ACCOUNT` | `5` | Per-account reset requests per window. |
 | `PASSWORD_RESET_RATE_LIMIT_IP` | `20` | Per-IP reset requests per window. |
 | `PASSWORD_RESET_CONFIRM_RATE_LIMIT_IP` | `20` | Per-IP reset confirmations per window. |
+| `EMAIL_PROVIDER` | `noop` | Token delivery: `noop` or `smtp` (ignored while `AUTH_DEV_LOG_TOKENS=true`). |
+| `APP_PUBLIC_URL` | `http://localhost:3000` | Public frontend origin used to build verification/reset links in emails. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_TLS` | unset, `587`, unset, unset, `no-reply@projectscout.example`, `true` | Server-side SMTP delivery settings; `SMTP_HOST` is required when `EMAIL_PROVIDER=smtp` (hosted/password values are secrets). |
 | `GITHUB_TOKEN`, `HUGGINGFACE_TOKEN` | unset (`None`) | Optional server-side source bearer tokens; blank/whitespace is treated as unset; never exposed to clients or stored in payloads/cache. |
 | `CONNECTOR_CACHE_ENABLED` | `true` | Use PostgreSQL `connector_cache` for source payloads. |
 | `CONNECTOR_CACHE_TTL_SECONDS` | `3600` | Cache TTL, minimum 1. |
@@ -346,6 +385,12 @@ for schema details.
 | `SEARCH_RATE_LIMIT_WINDOW_SECONDS` | `60` | Per-user search fixed window in seconds (minimum 1). |
 | `RANKING_FRESHNESS_HORIZON_DAYS` | `730` | Source recency horizon (`1..3650` days). |
 | `RANKING_WEIGHTS` | defaults sum to 1.0 | Optional JSON object overriding a subset of the ten component weights; merged weights must sum to 1.0. |
+| `AI_PROVIDER` | `disabled` | Optional comparison-summary provider: `disabled`, `ollama`, `openai_compatible`, or `gemini`. |
+| `AI_TIMEOUT_SECONDS`, `AI_MAX_RETRIES`, `AI_MAX_OUTPUT_TOKENS`, `AI_MAX_CONTEXT_CHARS` | `30`, `1`, `1200`, `12000` | AI request timeout, bounded retry count, token cap, and prompt context cap. |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, `OPENAI_API_KEY`, `GEMINI_MODEL`, `GEMINI_API_KEY` | local defaults, blank model/key placeholders | Server-side provider configuration; secrets never reach the browser. |
+| `PROJECT_VIEW_RATE_LIMIT_REQUESTS`, `PROJECT_VIEW_RATE_LIMIT_WINDOW_SECONDS` | `120`, `60` | Per-user project-view tracking limit. |
+| `COMPARISON_RATE_LIMIT_REQUESTS`, `COMPARISON_RATE_LIMIT_WINDOW_SECONDS` | `30`, `60` | Per-user comparison creation limit. |
+| `SUMMARY_RATE_LIMIT_REQUESTS`, `SUMMARY_RATE_LIMIT_WINDOW_SECONDS` | `10`, `3600` | Per-user grounded AI summary limit (after provider-enabled check). |
 | `APP_NAME`, `APP_VERSION`, `API_V1_PREFIX` | app defaults | Internal metadata; usually left unchanged. |
 
 All numeric settings are validated at startup; invalid values fail fast.
@@ -389,6 +434,8 @@ Registered job types and payloads:
 | `arxiv_search` | `query` | `limit` |
 | `huggingface_fetch` | `resource` (`model`/`dataset`/`space`), `repo_id` | — |
 | `huggingface_search` | `query` | `resource`, `limit` |
+| `enrich_project` | `project_id` | `force` (boolean) |
+| `enrichment_backfill` | — | `project_ids` (list), `limit`, `force` |
 | `embed_project` | `project_id` | `force` (boolean) |
 | `embedding_backfill` | — | `project_ids` (list), `limit`, `force` |
 
@@ -407,8 +454,10 @@ Registered job types and payloads:
   stored as derived data and never overwrites raw source facts. The schema keeps
   enrichment fields and confidence values separate on `projects` and the
   classification tables.
-- AI calls go through one provider interface. Structured output is validated by
-  Pydantic, cannot contain URL fields, and cites stored evidence IDs only.
+- AI calls go through one provider interface (`AI_PROVIDER=disabled` by
+  default; comparison summaries only). Structured output is validated by
+  Pydantic, cannot contain URL fields/text, and cites stored comparison
+  evidence IDs only. Deterministic gap reports and roadmaps never call AI.
 - The UI turns evidence IDs into links using database records. An AI response
   alone can never create a clickable external URL.
 
@@ -442,15 +491,12 @@ desktop sidebar and mobile bottom navigation; `/workspace` overview and
 `/workspace/profile` independent section saves; custom 404, error, and global
 error boundaries; Vitest unit tests wired into CI.
 
-No backend source changed in Phase 3. Phase 3 did not implement email delivery,
-source connectors, project ingestion, embeddings, hybrid search, ranking, saved
-projects, comparisons, AI providers, gap analysis, roadmaps, retention cleanup,
-production security headers, or an in-repo browser E2E suite. Phase 4 later
-implemented source connectors and the jobs loop/handlers, and Phase 5 later
-implemented embeddings, hybrid search, and ranking. Email delivery, project
-details, saved projects, comparisons, AI features, roadmaps, retention cleanup,
-production security headers, and an in-repo E2E suite remain unimplemented and
-appear in the UI only as labelled “planned” items.
+No backend source changed in Phase 3. Later phases added SMTP token delivery,
+source connectors and ingestion, embeddings, hybrid search/ranking, project
+details, saved projects, comparisons with an optional AI summary seam,
+deterministic gap reports and roadmaps, the dashboard, and job polling.
+Retention cleanup, cross-source/fuzzy deduplication, production security
+headers, and an in-repo browser E2E/axe suite remain future work.
 
 ## 10. Phase 4 Boundaries (Source Connectors)
 
@@ -469,10 +515,9 @@ integration coverage.
 At the end of Phase 4 the Phase 3 frontend was unchanged. Not implemented in
 Phase 4: public HTTP endpoints or UI for connector search/ingest, live source
 smoke tests in CI, streaming response bodies, cross-source/fuzzy deduplication,
-retention cleanup, and embedding/retrieval/ranking/AI features. Phase 5 later
-implemented embeddings, retrieval, ranking, and the search API/UI; project
-details, saved items, comparisons, reports, roadmaps, and job polling HTTP
-routes remain planned.
+retention cleanup, and embedding/retrieval/ranking/AI features. Later phases
+implemented embeddings, retrieval, ranking, project/saved/comparison/planning/
+dashboard/job routes; connector fetch/search/ingest remains CLI/worker-only.
 
 ## 11. Phase 5 Boundaries (Retrieval and Ranking)
 
@@ -491,8 +536,49 @@ explanations; authenticated, CSRF/origin-checked, per-user rate-limited
 `/workspace/search` UI with filters, result cards, score breakdown, provenance
 links, and degraded state.
 
-Not implemented in Phase 5: real BGE model downloads/inference in the local
-verification environment (ML runtime not installed), Docker runtime checks,
-project detail pages, saved projects, comparisons, AI summaries/analysis/
-roadmaps, heuristic enrichment generation rules, job polling, live source smoke
-tests, and browser E2E/axe automation.
+Not implemented in Phase 5 itself: real BGE downloads/inference in the local
+verification environment at the time (a real CPU benchmark was later recorded
+in [live-eval-report.md](live-eval-report.md)), Docker runtime checks, project
+detail pages, saved projects, comparisons, AI summaries/analysis/roadmaps,
+heuristic enrichment rules, job polling, live source smoke tests, and browser
+E2E/axe automation. Phases 6–8 subsequently implemented the product features;
+Docker runtime checks, live provider/source smoke tests, and browser E2E/axe
+automation remain environment/future boundaries.
+
+## 12. Phase 6–8 Boundaries (Personalization, Planning, Dashboard)
+
+Implemented: project detail with separated source/derived/heuristic fields and
+per-user view tracking; idempotent saved projects; deterministic 2–4 project
+comparison matrices with evidence registries; optional grounded comparison AI
+summaries through one server-side provider seam with strict Pydantic output
+validation, URL/link rejection, stored-evidence verification, bounded context/
+timeouts/retries, and per-user limits; deterministic matched/missing/uncertain
+gap reports and five-phase heuristic roadmaps with evidence IDs and zero
+external course URLs; owner-scoped dashboard counts/recent activity; owner-scoped
+job polling; deterministic `rule-v1` enrichment via CLI/worker; frontend routes
+for project detail, saved shortlist, comparisons, reports/roadmaps, and the
+Activity & Planning Hub.
+
+Boundaries: comparison summaries are the only AI-seam endpoint; `AI_PROVIDER`
+defaults to `disabled` and live Ollama/OpenAI/Gemini calls were not exercised in
+automated tests (deterministic stubs are used); `include_ai_narrative` on
+reports/roadmaps reports `ai_status="unavailable"`; reports/roadmaps run
+synchronously and are not job-backed; connector ingestion and job creation have
+no HTTP/UI surface; cross-source/fuzzy deduplication and retention cleanup are
+not implemented.
+
+## 13. Phase 9–11 Boundaries (Evaluation, Deployment, Portfolio)
+
+Implemented: synthetic offline golden-query eval fixture and harness tests
+(MRR/nDCG/recall/precision), adversarial prompt-injection/URL-injection and AI
+validation coverage, regression suites, `frontend/Dockerfile` with build-time
+`BACKEND_URL`, Compose passthrough for AI/rate-limit and SMTP settings,
+production/security checklists, a real local CPU benchmark report for
+`BAAI/bge-small-en-v1.5` versus hashing, and the engineering case study.
+
+Boundaries: Docker/Compose images are configuration-reviewed in CI but were not
+built or run on the local development host because Docker is unavailable there;
+live source-API and live LLM provider checks are not part of CI; SMTP delivery
+is mocked in tests rather than sent through a live mail provider; golden-query
+judgments are synthetic rather than human-reviewed over a real ingested corpus;
+and browser E2E/axe automation is not yet an in-repo gate.

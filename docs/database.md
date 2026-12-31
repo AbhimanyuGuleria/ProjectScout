@@ -2,12 +2,15 @@
 
 **Status:** Schema implemented in Phase 2; Phase 4 activates the existing
 `jobs`, `connector_cache`, `projects`, and `project_sources` tables for source
-ingestion and background work, and Phase 5 activates `project_embeddings`,
-`search_queries`, and `search_results` for hybrid retrieval and search history.
-The initial Alembic revision (`0001_initial_schema`) creates all 30 application
-tables, constraints, and indexes; the canonical taxonomy is seeded by
-`python -m app.cli seed-taxonomy`. No Phase 4 or Phase 5 migration was needed.
-Future schema changes must use new reversible Alembic revisions.
+ingestion and background work; Phase 5 activates `project_embeddings`,
+`search_queries`, and `search_results` for hybrid retrieval and search history;
+and Phases 6–8 activate `saved_projects`, `project_views`, `project_comparisons`,
+`comparison_projects`, `analysis_reports`, and `generated_roadmaps` for
+personalization, comparisons, reports, and roadmaps. The initial Alembic
+revision (`0001_initial_schema`) creates all 30 application tables, constraints,
+and indexes; the canonical taxonomy is seeded by
+`python -m app.cli seed-taxonomy`. No Phase 4–11 migration was needed. Future
+schema changes must use new reversible Alembic revisions.
 
 ## 1. Platform and Conventions
 
@@ -227,9 +230,9 @@ Canonical source file: [`diagrams/er.mmd`](diagrams/er.mmd).
 - Taxonomy records referenced by student profiles use `ON DELETE RESTRICT`;
   `seed_taxonomy` only upserts and never deletes, so seeded IDs remain stable.
 - Expired sessions, consumed/expired auth tokens, rate-limit counter windows,
-  connector cache entries, and finished jobs are retained until a cleanup
-  policy is introduced in a later phase. Expiry is always checked when records
-  are used: cache reads ignore expired rows, and new writes upsert the key.
+  connector cache entries, and finished jobs are retained because no automated
+  cleanup policy is implemented yet. Expiry is always checked when records are
+  used: cache reads ignore expired rows, and new writes upsert the key.
 - Source payloads in `project_sources` may be pruned or refreshed by connector
   policy while preserving attribution, `retrieved_at`, and the source URL.
   Phase 4 refreshes source-fact fields, `source_url`, `attribution`,

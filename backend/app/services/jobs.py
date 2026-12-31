@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -75,6 +76,7 @@ async def enqueue_job(
     max_attempts: int = 3,
     run_at: datetime | None = None,
     now: datetime | None = None,
+    user_id: UUID | None = None,
 ) -> tuple[Job, bool]:
     """Insert a queued job, returning ``(job, created)``; duplicate keys return the existing job."""
     clean_type = job_type.strip() if isinstance(job_type, str) else ""
@@ -112,6 +114,7 @@ async def enqueue_job(
         raise _validation_error("run_at must be timezone-aware.", "run_at")
 
     base_insert = pg_insert(Job).values(
+        user_id=user_id,
         job_type=clean_type,
         idempotency_key=clean_key,
         payload=clean_payload,

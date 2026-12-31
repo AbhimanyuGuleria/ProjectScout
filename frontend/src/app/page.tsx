@@ -30,7 +30,9 @@ const LIVE_NOW = [
   "Account security with cookie sessions",
   "Academic profile builder",
   "Verified source connectors",
-  "Ranked project search",
+  "Ranked search & comparisons",
+  "Gap analysis & learning roadmaps",
+  "Live workspace dashboard",
 ];
 
 const PRINCIPLES = [
@@ -38,7 +40,7 @@ const PRINCIPLES = [
     index: "01",
     kicker: "Provenance",
     title: "Every source stays real.",
-    body: "Projects will trace back to retrieved records from GitHub, arXiv, and Hugging Face—with attribution, source URLs, and retrieved_at preserved. If it was not retrieved, it will not be shown.",
+    body: "Projects trace back to retrieved records from GitHub, arXiv, and Hugging Face—with attribution, source URLs, and retrieved_at preserved. If it was not retrieved, it is not shown.",
     icon: ShieldCheck,
     tone: "mint",
     tag: "Non-negotiable",
@@ -56,7 +58,7 @@ const PRINCIPLES = [
     index: "03",
     kicker: "Grounded AI",
     title: "AI points to evidence, never invented links.",
-    body: "Generated summaries and roadmaps will validate against strict schemas and cite stored evidence IDs only. Links are resolved from the database—never written by a model.",
+    body: "Generated summaries and roadmaps validate against strict schemas and cite stored evidence IDs only. Links are resolved from the database—never written by a model.",
     icon: Sparkles,
     tone: "ember",
     tag: "Evidence-linked",
@@ -67,7 +69,6 @@ const JOURNEY = [
   {
     step: "01",
     status: "Live now",
-    live: true,
     title: "Map your academic profile",
     body: "Branch, specialization, skills, interest domains, goals, and real constraints like time, difficulty, and hardware. This becomes the reference point for every ranked match.",
     phase: "Phase 3",
@@ -77,7 +78,6 @@ const JOURNEY = [
   {
     step: "02",
     status: "Live now",
-    live: true,
     title: "Turn on verified sources",
     body: "Connectors for GitHub, arXiv, and Hugging Face ingest real projects, papers, and datasets with caching, provenance, and deduplication.",
     phase: "Phase 4",
@@ -87,7 +87,6 @@ const JOURNEY = [
   {
     step: "03",
     status: "Live now",
-    live: true,
     title: "Search and explain matches",
     body: "Hybrid semantic and keyword retrieval finds candidates, transparent weighted scoring explains each fit, and comparison matrices weigh shortlisted options side by side.",
     phase: "Phases 5-6",
@@ -97,7 +96,6 @@ const JOURNEY = [
   {
     step: "04",
     status: "Live now",
-    live: true,
     title: "Plan the build",
     body: "See the gap between where you are and what a project needs, then generate an evidence-grounded learning roadmap you can actually follow.",
     phase: "Phases 7-8",
@@ -343,28 +341,23 @@ export default function HomePage() {
                   </h2>
                   <p className="pretty mt-5 max-w-md text-[15px] leading-7 text-slate-400">
                     Each phase unlocks a real capability—no placeholder results,
-                    no mock projects. Here is exactly where the product stands
-                    today and what comes next.
+                    no mock projects. All eleven phases are now live.
                   </p>
 
                   <div className="mt-8 rounded-2xl border border-white/[0.08] bg-ink-950/50 p-4">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-slate-200">Delivery roadmap</span>
-                      <span className="font-mono text-[11px] text-signal-300">5 / 11 shipped</span>
+                      <span className="font-mono text-[11px] text-signal-300">11 / 11 shipped</span>
                     </div>
                     <div
                       className="mt-3 grid grid-cols-11 gap-1.5"
                       role="img"
-                      aria-label="5 of 11 phases shipped"
+                      aria-label="11 of 11 phases shipped"
                     >
                       {Array.from({ length: 11 }, (_, index) => (
                         <span
                           key={index}
-                          className={
-                            index < 5
-                              ? "h-1.5 rounded-full bg-gradient-to-r from-signal-300 to-mint-300 shadow-[0_0_12px_rgba(56,212,238,0.45)]"
-                              : "h-1.5 rounded-full bg-white/10"
-                          }
+                          className="h-1.5 rounded-full bg-gradient-to-r from-signal-300 to-mint-300 shadow-[0_0_12px_rgba(56,212,238,0.45)]"
                         />
                       ))}
                     </div>
@@ -373,8 +366,13 @@ export default function HomePage() {
                       <span>02 Backend</span>
                       <span>03 Workspace</span>
                       <span>04 Ingestion</span>
-                      <span className="text-signal-300">05 Ranked search</span>
-                      <span>06–11 Ahead</span>
+                      <span>05 Search</span>
+                      <span>06 Compare &amp; save</span>
+                      <span>07 Roadmaps</span>
+                      <span>08 Dashboard</span>
+                      <span>09 Evaluation</span>
+                      <span>10 Deployment</span>
+                      <span>11 Case study</span>
                     </div>
                   </div>
 
@@ -393,20 +391,10 @@ export default function HomePage() {
                     return (
                       <li
                         key={item.step}
-                        className={`relative rounded-[1.4rem] border p-5 transition-colors sm:pl-6 ${
-                          item.live
-                            ? "border-signal-300/25 bg-gradient-to-br from-signal-300/[0.09] via-white/[0.025] to-transparent shadow-[0_20px_60px_-32px_rgba(56,212,238,0.5)]"
-                            : "border-white/[0.07] bg-ink-950/35"
-                        }`}
+                        className="relative rounded-[1.4rem] border border-signal-300/25 bg-gradient-to-br from-signal-300/[0.09] via-white/[0.025] to-transparent p-5 shadow-[0_20px_60px_-32px_rgba(56,212,238,0.5)] transition-colors sm:pl-6"
                       >
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-                          <span
-                            className={`grid size-12 shrink-0 place-items-center rounded-2xl border ${
-                              item.live
-                                ? "border-signal-300/35 bg-signal-300/15 text-signal-100"
-                                : "border-white/10 bg-white/[0.03] text-slate-400"
-                            }`}
-                          >
+                          <span className="grid size-12 shrink-0 place-items-center rounded-2xl border border-signal-300/35 bg-signal-300/15 text-signal-100">
                             <Icon aria-hidden="true" className="size-5" />
                           </span>
                           <div className="min-w-0 flex-1">
@@ -414,45 +402,27 @@ export default function HomePage() {
                               <span className="font-mono text-[10px] tracking-[0.16em] text-slate-500">
                                 STEP {item.step}
                               </span>
-                              <span
-                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.1em] uppercase ${
-                                  item.live
-                                    ? "border-mint-400/30 bg-mint-400/10 text-mint-300"
-                                    : "border-white/10 bg-white/[0.03] text-slate-400"
-                                }`}
-                              >
-                                {item.live ? (
-                                  <span className="relative flex size-1.5">
-                                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-mint-400 opacity-70" />
-                                    <span className="relative inline-flex size-1.5 rounded-full bg-mint-400" />
-                                  </span>
-                                ) : null}
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-mint-400/30 bg-mint-400/10 px-2.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.1em] text-mint-300 uppercase">
+                                <span className="relative flex size-1.5">
+                                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-mint-400 opacity-70" />
+                                  <span className="relative inline-flex size-1.5 rounded-full bg-mint-400" />
+                                </span>
                                 {item.status} · {item.phase}
                               </span>
                             </div>
-                            <h3
-                              className={`mt-2.5 text-lg font-semibold tracking-[-0.02em] ${
-                                item.live ? "text-white" : "text-slate-200"
-                              }`}
-                            >
+                            <h3 className="mt-2.5 text-lg font-semibold tracking-[-0.02em] text-white">
                               {item.title}
                             </h3>
                             <p className="mt-2 text-sm leading-6 text-slate-400">
                               {item.body}
                             </p>
-                            {item.live && item.cta ? (
-                              <Link
-                                href={item.cta.href}
-                                className="mt-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-signal-200 transition hover:text-white"
-                              >
-                                {item.cta.label}
-                                <ArrowRight aria-hidden="true" className="size-3.5" />
-                              </Link>
-                            ) : (
-                              <p className="mt-3 font-mono text-[10px] tracking-[0.1em] text-slate-600 uppercase">
-                                Planned · not available yet
-                              </p>
-                            )}
+                            <Link
+                              href={item.cta.href}
+                              className="mt-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-signal-200 transition hover:text-white"
+                            >
+                              {item.cta.label}
+                              <ArrowRight aria-hidden="true" className="size-3.5" />
+                            </Link>
                           </div>
                         </div>
                       </li>

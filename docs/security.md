@@ -1,12 +1,14 @@
 # Security Model
 
-**Status:** Phase 1 foundation controls, Phase 2 authentication, session,
-CSRF, profile-isolation, and rate-limit controls, Phase 3 frontend API
-client/auth UI controls, Phase 4 outbound connector/token/source-payload/
-worker controls, and Phase 5 local embedding, search authorization/validation/
-rate-limit, and safe source-link rendering controls are implemented and tested.
-Controls for later features (AI, deployment hardening, project detail/catalog
-pages, saved projects/comparisons) remain planned and are marked accordingly.
+**Status:** All 11 roadmap phases are implemented. Controls cover the Phase 1
+foundation, Phase 2 auth/session/CSRF/profile/rate limits, Phase 3 frontend API
+client/auth UI, Phase 4 outbound connectors/worker, Phase 5 embeddings and
+search, Phase 6 project/saved/comparison authorization and grounded AI output
+validation, Phase 7 owner-scoped deterministic reports/roadmaps, Phase 8
+owner-scoped dashboard/job polling, and Phase 10 SMTP secret handling and
+deployment checklists. Remaining limitations are listed explicitly below;
+edge security headers, retention cleanup, and an in-repo browser suite are not
+implemented.
 
 ## 1. Security Principles
 
@@ -22,7 +24,7 @@ pages, saved projects/comparisons) remain planned and are marked accordingly.
 
 | Control | Implementation |
 | --- | --- |
-| Secret hygiene | `.env` and local env files are gitignored; only `.env.example` placeholders/local defaults are committed. Optional source tokens (`GITHUB_TOKEN`, `HUGGINGFACE_TOKEN`) exist only as server-side placeholders/settings; no AI API keys exist yet. Frontend uses only server-side `BACKEND_URL`. |
+| Secret hygiene | `.env` and local env files are gitignored; only `.env.example` placeholders/local defaults are committed. Optional source tokens (`GITHUB_TOKEN`, `HUGGINGFACE_TOKEN`), hosted AI keys (`OPENAI_API_KEY`, `GEMINI_API_KEY`), and SMTP credentials (`SMTP_PASSWORD`) exist only as server-side placeholders/settings. Frontend uses only server-side `BACKEND_URL`. |
 | Proxy boundary | Browser calls same-origin `/api/v1/*`; Next.js rewrites to FastAPI. Backend origin is not exposed via `NEXT_PUBLIC_*`. |
 | Configuration validation | `DATABASE_URL` must be PostgreSQL; CORS origins and log levels are validated. `BACKEND_URL` must be an absolute HTTP(S) base URL without credentials/path/query/hash. |
 | CORS | Explicit origin allowlist, credentials enabled, explicit method/header allowlist (`Content-Type`, `Authorization`, `X-Request-ID`, `X-CSRF-Token`). Same-origin proxy is the primary browser path. |
@@ -44,7 +46,7 @@ pages, saved projects/comparisons) remain planned and are marked accordingly.
 | Session expiry | Idle TTL defaults to 7 days and slides on authenticated requests (`expires_at = min(now + idle, absolute_expires_at)`); absolute TTL defaults to 30 days and never moves. Configuration rejects `SESSION_IDLE_TTL_SECONDS > SESSION_ABSOLUTE_TTL_SECONDS`. Expired, revoked, or disabled-user sessions return 401. |
 | Revocation | Logout sets `revoked_at` and clears cookies. Password reset revokes all active sessions and all other pending reset tokens for the user. A disabled user (`status != active`) cannot log in or use existing sessions. |
 | Cookies | `projectscout_session` is `HttpOnly`, `SameSite=Lax`, `Path=/`, host-only, with `Max-Age` equal to the absolute session TTL. `projectscout_csrf` carries the CSRF companion token (JS-readable, `SameSite=Lax`, same path/lifetime). Both set `Secure` when `COOKIE_SECURE=true` (the default). `COOKIE_SECURE=false` is rejected when `APP_ENV=production`. |
-| CSRF | Every authenticated mutation (`POST /auth/logout`, `PUT /me/profile`, `PUT /me/skills`, `PUT /me/domains`, and Phase 5 `POST /search`) requires `X-CSRF-Token` equal to the `projectscout_csrf` cookie **and** whose SHA-256 hash matches `auth_sessions.csrf_token_hash` for the active session. Comparisons use `secrets.compare_digest`. Failures return 403 `FORBIDDEN`. |
+| CSRF | Every authenticated mutation (`POST /auth/logout`, profile updates, `POST /search`, project view tracking, saved-project/comparison/report/roadmap create/delete, and AI summary generation) requires `X-CSRF-Token` equal to the `projectscout_csrf` cookie **and** whose SHA-256 hash matches `auth_sessions.csrf_token_hash` for the active session. Comparisons use `secrets.compare_digest`. Failures return 403 `FORBIDDEN`. |
 | Origin checks | Auth endpoints (`register`, `login`, `verify-email`, password-reset request/confirm) and all CSRF-protected mutations reject an `Origin` not in `CORS_ORIGINS` (or equal to the request's own origin) and reject `Sec-Fetch-Site: cross-site` with 403. Production deployments must list the public frontend origin in `CORS_ORIGINS`. |
 | One-time tokens | Verification and reset tokens are 256-bit URL-safe random values stored only as SHA-256 hashes in `auth_tokens` with a type, expiry (defaults 24 h / 1 h), and `consumed_at`. Consumption uses `SELECT ... FOR UPDATE`; tokens are single-use, type-checked, expiry-checked, and unknown/expired/used tokens return the same `INVALID_TOKEN` 400 response. Verifying an email consumes other pending verification tokens; confirming a reset consumes other pending reset tokens. Raw tokens are never returned in JSON. |
 | Anti-enumeration | Registration always returns the same 202 message and hashes the password before attempting the insert, whether or not the email already exists. Password-reset requests always return the same 202 message. Login failures are uniform. Duplicate registration emits no token and does not reveal existence. |
@@ -56,11 +58,14 @@ pages, saved projects/comparisons) remain planned and are marked accordingly.
 
 ## 4. Phase 2 Security Limitations and Follow-ups
 
-- **No email provider yet.** `NoopTokenDelivery` is the production default, so
-  verification and password-reset tokens are not delivered to users until an
-  email adapter is added. `AUTH_DEV_LOG_TOKENS` prints them only in non-production
-  environments and is refused in production. Login and profile use do not
-  require email verification in Phase 2.
+- **Email delivery configuration.** `SmtpTokenDelivery` is implemented and
+  unit-tested with mocked transports, while `NoopTokenDelivery` remains the
+  default when `EMAIL_PROVIDER=noop` and could discard tokens if not configured.
+  Production must set `EMAIL_PROVIDER=smtp` and provide SMTP credentials in a
+  secret store; live provider delivery was not exercised in local verification.
+  `AUTH_DEV_LOG_TOKENS` prints tokens only in non-production environments and
+  is refused in production. Login and profile use do not require email
+  verification.
 - **No account management extras.** There is no account deletion endpoint, MFA,
   breached-password-list check, CAPTCHA, "log out all devices" UI, or email
   change flow yet. Password reset revokes all sessions.
@@ -75,11 +80,12 @@ pages, saved projects/comparisons) remain planned and are marked accordingly.
   reverse-proxy topology. Leaving it at `0` behind a proxy limits all clients to
   one shared IP bucket; setting it too high lets clients spoof forwarded
   entries.
-- **Frontend CSRF/security headers.** Phase 3 adds the auth UI, API client CSRF
-  handling, `HttpOnly` session cookie handling, generic auth responses, and
-  safe redirects. Edge security headers (CSP, `X-Content-Type-Options`,
-  `Referrer-Policy`, frame restrictions, HSTS on HTTPS) remain deployment-phase
-  work (Phase 10).
+- **Frontend CSRF/security headers.** The frontend implements the auth UI, API
+  client CSRF handling, `HttpOnly` session cookie handling, generic auth
+  responses, and safe redirects. Edge security headers (CSP,
+  `X-Content-Type-Options`, `Referrer-Policy`, frame restrictions, HSTS on
+  HTTPS) remain a deployment-hardening gap for the hosting/proxy layer; they
+  are not set by the current Next.js config.
 - **Container runtime.** Compose/Docker execution (including the `migrate`
   service) has not been run on the verification machine because Docker is
   absent; see [progress.md](progress.md).
@@ -121,23 +127,47 @@ per-source identity (no cross-source fuzzy matching). See
 | Failure handling | Embedding failures are converted to `EmbeddingError` with stable codes and bounded messages; retrieval degrades to keyword-only with an honest `degraded_reason` rather than failing open or fabricating semantic scores. Worker embedding failures preserve only code/message/retryable fields. |
 | Untrusted text and links | Project titles/summaries are rendered as escaped React text. External source links are rendered only from stored `source_url` values after client-side `new URL` validation requiring `http:`/`https:`, with `target="_blank"` and `rel="noopener noreferrer nofollow"`. Attribution payload display is limited to primitive/string-array values; nested raw payloads are not rendered. |
 
-Phase 5 security limitations: real BGE weights download/inference and local
-model-cache handling were not exercised because the optional ML runtime is
-absent; no search-results retention cleanup exists yet; real-browser QA/axe was
+Phase 5 security limitations: the local backend venv now has the optional ML
+runtime and a real CPU BGE benchmark is recorded in
+[live-eval-report.md](live-eval-report.md), but the slim container image does
+not bundle that runtime by default and automated tests still use deterministic
+hashing; no search-results retention cleanup exists yet; real-browser QA/axe was
 not rerun on `/workspace/search`; search quality is not a security boundary and
 needs the evaluation work in [evaluation.md](evaluation.md).
+
+## 6a. Personalization, Planning, Dashboard, and Grounded AI Security (Phases 6–8)
+
+| Control | Implementation |
+| --- | --- |
+| Owner authorization | Project detail/view count, saved projects, comparisons, comparisons summaries, analysis reports, roadmaps, dashboard counts/recent activity, and job polling all filter by the authenticated `user_id`. Cross-user or unknown resource IDs return `404 NOT_FOUND` to avoid confirming existence. Mutations require CSRF + allowed origin. |
+| Input bounds | Comparison creation accepts only 2–4 unique project UUIDs with optional title ≤160 chars; saved-project bodies forbid extra keys; project view path UUIDs are validated; roadmap `weekly_hours` is 1–80 with booleans rejected; report/roadmap/AI request bodies use `extra="forbid"` and bounded fields. |
+| Per-user rate limits | In addition to search: project views (120/60 s), comparison creation (30/60 s), and AI summary generation (10/3600 s, applied after the AI-enabled check). Buckets are hashed user identifiers in PostgreSQL; 429 responses include `Retry-After`. |
+| AI provider isolation | One server-side provider interface (`disabled`, `ollama`, `openai_compatible`, `gemini`). Default `disabled` returns `503 AI_DISABLED`; API keys/base URLs stay server-side, requests have bounded timeout/retry/output/context settings, and provider errors are normalized without leaking secrets or raw payloads. |
+| AI output validation | Comparison summary JSON is parsed under strict Pydantic schemas (`extra="forbid"`, length/item caps), URL/link keys and URL-like text are rejected recursively and per field, project IDs must belong to the comparison, and every evidence ID must exist in the stored comparison evidence registry. Invalid or failed output is stored only as failure metadata and never displayed as validated prose. |
+| Prompt-injection handling | Stored project/source text is wrapped in explicit data delimiters with instructions to treat it as untrusted data and emit JSON only; no tools/browsing are offered. Unit/eval fixtures include adversarial injection text and URL exfiltration attempts. |
+| Deterministic planning | Gap reports classify requirements as matched/missing/uncertain without assuming unlisted skills; roadmaps are five fixed phases with heuristic hour/week labels, checkpoints, evidence IDs, and zero generated external URLs. `include_ai_narrative=true` marks AI status unavailable rather than pretending a call succeeded. |
+| Evidence and links | Comparison/report/roadmap evidence metadata (source URLs/`retrieved_at`) is resolved from stored database records only; frontend renders stored URLs with `http(s)` validation and safe `rel` attributes. |
+| Job polling | `GET /api/v1/jobs/{job_id}` requires auth and matches the job's nullable `user_id` to the caller; system jobs with no owner are hidden (`404`). No HTTP job-creation endpoint exists. |
+| Enrichment provenance | `rule-v1` derived tags store derivation method/confidence separate from source facts and never overwrite connector facts. |
+
+Phase 6–8 security limitations: live Ollama/OpenAI-compatible/Gemini calls were
+not exercised in verification (deterministic stubs were used); AI summaries
+are limited to comparison narratives; there is no human-feedback moderation or
+content-reporting flow; reports/roadmaps are synchronous and unthrottled beyond
+input bounds; live SMTP delivery is tested with mocks only.
 
 ## 7. Input, API, and Database Security
 
 - Pydantic models validate request bodies, query parameters, path parameters,
-  and (later) AI output. Request models use `extra="forbid"`, bounded lengths,
-  bounded collections, and numeric ranges. Auth endpoints are upload-free JSON.
+  and AI output. Request models use `extra="forbid"`, bounded lengths, bounded
+  collections, and numeric ranges. Auth endpoints are upload-free JSON.
 - SQLAlchemy uses parameter binding; no user input is concatenated into SQL.
-  Dynamic sort/filter fields will come from allowlists.
-- Query text, collection counts, and pagination limits are bounded (Phase 5
-  search limits above; comparisons will have a maximum project count).
-- Rate limits apply to auth and search now, and will extend to AI and expensive
-  write endpoints; HTTP 429 includes retry guidance.
+  Dynamic sort/filter fields come from code allowlists.
+- Query text, collection counts, and pagination limits are bounded (search
+  limits above; comparisons require 2–4 unique projects; roadmap inputs are
+  bounded).
+- Rate limits apply to auth, search, project views, comparison creation, and AI
+  summary generation; HTTP 429 includes retry guidance.
 - Database constraints enforce uniqueness, foreign keys, allowed enum-like
   values, ranges, and HTTP(S) URL schemes. Schema changes run through reviewed
   Alembic migrations; the application never creates tables at startup.
@@ -146,17 +176,17 @@ needs the evaluation work in [evaluation.md](evaluation.md).
   Enabling `vector` and creating indexes requires appropriate privileges at
   migration time.
 
-## 8. AI and Future Outbound Security (Planned)
+## 8. AI and Outbound Integration Security
 
-- **Future outbound calls:** connector calls implemented in Phase 4 are
-  restricted to allowlisted HTTPS source hosts with no redirects, timeouts,
-  bounded retries, caching, and server-side credential handling. Any future
-  outbound integration must follow the same pattern and never fetch arbitrary
-  user-supplied URLs (SSRF protection). No scraping or CAPTCHA bypass.
+- **Outbound calls:** connector calls are restricted to allowlisted HTTPS
+  source hosts with no redirects, timeouts, bounded retries, caching, and
+  server-side credential handling. The optional AI provider seam supports
+  configured Ollama/OpenAI-compatible/Gemini endpoints server-side only; user
+  input never selects arbitrary outbound URLs. No scraping or CAPTCHA bypass.
 - **Source URLs:** only `http`/`https` URLs from connector responses are stored;
-  the Phase 5 search UI renders stored source links with `http(s)` validation,
-  `rel="noopener noreferrer nofollow"`, and the source label/external ID shown
-  alongside the URL. Later project/catalog screens must use the same rules.
+  search, project detail, and comparison evidence render stored source links
+  with `http(s)` validation, `rel="noopener noreferrer nofollow"`, and the
+  source label/external ID shown alongside the URL.
 - **Prompt injection:** source text is untrusted data. Prompts delimit excerpts,
   restrict output to strict schemas, disable tools/browsing, and reject URL
   fields. Regression fixtures include adversarial source text.
@@ -164,15 +194,16 @@ needs the evaluation work in [evaluation.md](evaluation.md).
   IDs are verified against stored records; invalid output is rejected or
   retried within a small bound. The UI never renders unvalidated HTML from
   models.
-- **Provider data minimization:** only context needed for the task is sent.
-  Ollama is the local default; hosted providers (OpenAI-compatible, Gemini) are
+- **Provider data minimization:** only stored comparison/evidence context needed
+  for the task is sent, capped by `AI_MAX_CONTEXT_CHARS`. `AI_PROVIDER` defaults
+  to `disabled`; Ollama or hosted providers (OpenAI-compatible, Gemini) are
   opt-in and configured server-side. Secrets are never included in prompts or
   logs.
 - **Vector/search data:** embeddings are derived from public project text, not
   user secrets. User query text is stored only as needed for history and
   personalization.
 
-## 9. Frontend Security (Phase 3; Search Added in Phase 5; Headers Planned)
+## 9. Frontend Security (Phases 3–8; Edge Headers Still Planned)
 
 - **Implemented in Phase 3:**
   - The API client (`frontend/src/lib/api.ts`) calls only same-origin
@@ -194,10 +225,16 @@ needs the evaluation work in [evaluation.md](evaluation.md).
     result cards render only stored project source URLs after `http(s)`
     validation; unsafe schemes or invalid URLs are shown as plain text, never
     clickable. Search API 401 responses also dispatch the session-expired event.
-- **Planned for the deployment phase:**
+- **Added through Phases 6–8:** project detail, saved shortlist, comparison
+  matrices, gap reports/roadmaps, and dashboard views render stored evidence
+  links through the same validated link component; AI narrative panels render
+  validated JSON fields as escaped text and show explicit disabled/unavailable/
+  failed states instead of fabricated output. Derived tags and heuristic
+  estimates stay visually separated from source facts.
+- **Remaining deployment hardening:**
   - Security headers at the edge (CSP, `X-Content-Type-Options`,
     `Referrer-Policy`, frame restrictions, HSTS on HTTPS).
-  - External links open with `noopener noreferrer`; source domain is visible.
+  - In-repo browser E2E/accessibility automation.
 
 ## 10. Operations and Supply Chain
 
@@ -228,11 +265,15 @@ needs the evaluation work in [evaluation.md](evaluation.md).
   URL fabrication reaching the UI, prompt-injection success, secret exposure)
   are release blockers with regression tests.
 
-## 12. Remaining Feature Gaps
+## 12. Remaining Security Gaps
 
-Phase 5 provides authenticated search API/UI over stored projects, local
-embeddings, and deterministic ranking, but there are still no project detail
-pages, saved projects/comparisons, AI provider calls, email delivery, job
-polling endpoints, retention cleanup, or edge security headers. Controls for
-those features must be implemented and tested in their respective phases
-before those features ship.
+- Edge security headers (CSP, HSTS, frame restrictions, `Referrer-Policy`,
+  `X-Content-Type-Options`) must be configured at the frontend/hosting layer.
+- Expired sessions/tokens, old rate-limit counters, expired cache rows, and
+  finished jobs have no automated retention cleanup.
+- Live SMTP delivery, live hosted AI providers, and live source API behavior
+  are verified only through mocks/unit/integration tests and should be smoke
+  tested with real credentials before launch.
+- Cross-source/fuzzy deduplication, account deletion/MFA/email-change flows,
+  production dependency/container scanning, backup restore drills, and an
+  in-repo browser E2E/axe gate remain future work.

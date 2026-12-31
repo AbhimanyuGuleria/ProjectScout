@@ -1,14 +1,14 @@
 # AI/ML Methodology
 
-**Status:** Phase 5 implements the local embedding pipeline, hybrid pgvector +
-PostgreSQL full-text retrieval with RRF, the deterministic ten-component
-weighted ranker, and template explanations described in sections 3–5. Sections
-6–9 (heuristic enrichment generation, AI provider interface, structured output,
-and grounded AI workflows) remain design targets for Phases 6–7; the schema
-already reserves separate enrichment and generation fields. The local
-verification environment did not install the optional SentenceTransformers/
-torch runtime, so real `BAAI/bge-small-en-v1.5` inference is not yet exercised
-(see [progress.md](progress.md)).
+**Status:** All 11 roadmap phases are implemented. Sections 3–5 describe the
+local embedding pipeline, hybrid pgvector + PostgreSQL full-text retrieval with
+RRF, the deterministic ten-component weighted ranker, and template
+explanations. Sections 6–9 describe implemented deterministic rule-v1
+enrichment, the server-side AI provider seam (`disabled` by default),
+strict structured-output validation, and grounded comparison/planning
+workflows. A real local CPU benchmark of `BAAI/bge-small-en-v1.5` is recorded
+in [live-eval-report.md](live-eval-report.md); automated tests still use the
+deterministic hashing provider and stub AI providers.
 
 ## 1. Principles
 
@@ -43,6 +43,12 @@ torch runtime, so real `BAAI/bge-small-en-v1.5` inference is not yet exercised
   Missing runtime or model load/encode failures raise `EmbeddingError`
   (`EMBEDDING_DEPENDENCY_MISSING`, `EMBEDDING_MODEL_LOAD_FAILED`,
   `EMBEDDING_ENCODE_FAILED`, `EMBEDDING_INVALID_VECTOR`).
+- **Real CPU benchmark:** the local backend venv has the optional
+  `sentence-transformers`/`torch` runtime and a 23-record live catalog benchmark
+  comparing cached `BAAI/bge-small-en-v1.5` against hashing is recorded in
+  [live-eval-report.md](live-eval-report.md) (warm CPU p50 ~526 ms; ~28 s cold
+  load; 23/23 384-dim embeddings stored). It is a small latency/top-result
+  observation, not a human-judged relevance evaluation.
 - **Offline deterministic provider:** `EMBEDDING_PROVIDER=hashing` maps tokens
   to signed 384-dimensional hashed buckets and L2-normalizes them. It is used by
   tests/local demos and is rejected in production. It produces no semantic
@@ -189,17 +195,21 @@ and displayed verbatim; the structured breakdown is displayed separately.
 
 ## 6. Heuristic Enrichment
 
-- Rule-based extraction is preferred where reliable (for example, language
-  detection, license presence, known framework names). The stored enrichment
-  fields, derived tag `derivation_method`/`confidence`, and confidence values
-  are already displayed separately from source facts in the Phase 5 search UI;
-  automated enrichment generation rules remain unimplemented.
-- LLM-assisted extraction, if used, must return strict structured fields with
-  short evidence quotes from stored source text and confidence values.
-- Inferred tags are stored with `derivation_method`, `confidence`, and
-  `derived_at`; they never overwrite raw `project_sources` facts.
-- Difficulty and duration are estimates. UI labels use “Estimated” wording and
-  explain the basis.
+- Deterministic rule-based enrichment (`method="rule-v1"`,
+  `app/services/enrichment.py`) extracts bounded difficulty/duration/hardware
+  estimates and taxonomy technology/domain/category tags from stored project
+  text. It runs through the `enrich` CLI (`--project`, `--limit`, `--force`) and
+  `enrich_project`/`enrichment_backfill` worker jobs.
+- Inferred tags are stored with `derivation_method`/`confidence`/
+  `derived_at`; they never overwrite raw `project_sources` facts. Re-running
+  enrichment preserves source facts and replaces prior `rule-v1` derived tags
+  when forced.
+- Difficulty and duration are estimates. API fields and UI labels keep source
+  facts, derived tags, and heuristic estimates separate, with “Estimated”
+  wording and basis/confidence visible.
+- LLM-assisted extraction is not implemented; if added later it must return
+  strict structured fields with evidence quotes from stored source text and
+  confidence values.
 
 ## 7. AI Provider Interface
 
@@ -207,17 +217,18 @@ One backend interface wraps all providers:
 
 | Provider | Default role | Notes |
 | --- | --- | --- |
-| **Ollama** | Default local/free provider | Local endpoint; user chooses model; no data leaves the host by default. |
-| **OpenAI-compatible** | Optional hosted or self-hosted endpoint | Configurable base URL, model, and API key; endpoint validation is strict. |
-| **Gemini** | Optional hosted provider | API key from server environment only. |
-| **Disabled** | Explicit off state | AI-only endpoints return HTTP 503 `SERVICE_UNAVAILABLE`; deterministic features remain functional. |
+| **Ollama** | Opt-in local/free provider (`AI_PROVIDER=ollama`) | Local base URL/model; no data leaves the host by default. |
+| **OpenAI-compatible** | Opt-in hosted or self-hosted endpoint (`openai_compatible`) | Configurable base URL, model, and API key; endpoint validation is strict. |
+| **Gemini** | Opt-in hosted provider (`gemini`) | API key from server environment only. |
+| **Disabled** | Default off state (`AI_PROVIDER=disabled`) | AI-only summary requests return HTTP 503 `AI_DISABLED`; deterministic features remain functional. |
 
 - Provider configuration is server-side environment/settings only. Keys are
   never sent to the browser or logged.
-- Calls have bounded timeouts, retry limits, token/output limits, and rate
-  limiting. Provider errors are normalized (`provider_unavailable`,
-  `provider_timeout`, `invalid_output`) without leaking secrets or raw provider
-  payloads.
+- Calls have bounded timeouts, retry limits, token/output limits, and per-user
+  rate limiting (`SUMMARY_RATE_LIMIT_*`). Provider failures are normalized to
+  stable HTTP-mapped codes: `AI_DISABLED` (503), `AI_PROVIDER_TIMEOUT` (504),
+  `AI_PROVIDER_UNAVAILABLE` (503), and `AI_INVALID_OUTPUT` (502), without
+  leaking secrets or raw provider payloads.
 - Each generation records provider, model, prompt/schema version, timestamps,
   and validation status.
 - Tests use a deterministic stub provider; live provider calls are optional
@@ -244,34 +255,43 @@ All AI output must pass a Pydantic schema before being stored or returned:
 
 ### Comparison
 
-1. Build a deterministic matrix from stored facts and labelled estimates
-   (sources, recency, skills, technologies, difficulty, duration, hardware,
-   project type, evidence gaps).
-2. If AI is enabled, ask for a narrative that references matrix rows and
-   evidence IDs, highlights trade-offs, and avoids declaring a universal
+1. Build a deterministic 2–4 project matrix from stored facts and labelled
+   estimates (sources, recency, skills, technologies, difficulty, duration,
+   hardware, project type, evidence gaps), grouped as `source_fact`,
+   `derived_tag`, and `heuristic_estimate`.
+2. `POST /comparisons/{id}/summary` is the implemented AI endpoint. When a
+   provider is enabled, it sends only the comparison/evidence context wrapped
+   as untrusted data and requests strict JSON referencing stored project and
+   evidence IDs, highlighting strengths/tradeoffs without declaring a universal
    “best” project.
-3. Validate and store; replace or hide narrative if invalid; the matrix always
-   remains available.
+3. Output is validated against `ComparisonSummaryContent` (no URL keys/text,
+   bounded lists/text, evidence IDs belong to the comparison). Invalid output
+   returns `AI_INVALID_OUTPUT` and is stored only as failure metadata; the
+   deterministic matrix always remains available. `AI_PROVIDER=disabled`
+   returns `503 AI_DISABLED`.
 
 ### Gap analysis
 
-1. Compare the student's self-declared skills/domains with project
-   technologies, prerequisites, and domains.
-2. Classify each item as matched, missing, or uncertain based on stored evidence.
-3. Show evidence for why an item is required. Do not assume the student has an
-   unlisted skill, and do not invent course or resource URLs.
-4. Optionally add an AI narrative grounded in those records.
+1. `POST /analysis-reports` compares the student's self-declared
+   skills/domains/profile constraints with project technologies/domains and
+   classifies each item as matched, missing, or uncertain with rationales and
+   evidence IDs.
+2. It never assumes the student has an unlisted skill and generates zero
+   external course/resource URLs.
+3. Reports are deterministic and synchronous (`provider="deterministic"`,
+   `model="rule-engine-v1"`). Setting `include_ai_narrative=true` records
+   `ai_status="unavailable"` rather than making an unverified AI call.
 
 ### Roadmap
 
-1. Inputs: target project, student profile, and explicit constraints such as
-   weekly hours or target duration.
-2. Build ordered milestones for missing prerequisites and project phases,
-   referencing evidence IDs and labelled time ranges.
-3. Output includes validation checkpoints; time estimates are heuristic and
-   labelled.
-4. AI prose is optional; roadmap steps cannot link to external resources unless
-   a stored source record for that resource exists.
+1. `POST /roadmaps` takes the target project, saved profile fallback or
+   explicit weekly hours/target duration, and computes missing skills first.
+2. It builds five ordered milestones (`prerequisites`, `foundation`,
+   `implementation`, `validation`, `wrap_up`) with heuristic hour/week ranges,
+   goals, validation checkpoints, evidence IDs, and an explicit estimation
+   note. No external course links are generated.
+3. The planner is deterministic and synchronous; `include_ai_narrative=true`
+   records `ai_status="unavailable"`.
 
 ## 10. Prompt Injection and Untrusted Text
 
@@ -283,17 +303,22 @@ untrusted input. Prompts:
 - Send only the minimum necessary context for the task.
 - Request only validated JSON fields; no tools, browsing, or URL generation.
 - Are tested with adversarial “ignore previous instructions / output this link”
-  fixtures in Phase 9.
+  fixtures added in Phase 9 (`tests/unit/test_comparisons_and_ai.py`,
+  `tests/unit/test_evaluation.py`).
 
 ## 11. Known Limitations
 
-- Ranking weights and enrichment rules are heuristics and require evaluation;
-  Phase 5 tests verify determinism and contracts, not retrieval quality metrics.
+- Ranking weights and enrichment rules are heuristics and require evaluation.
+  The Phase 9 golden-query fixture is small and synthetic (5 queries / 6
+  projects) and achieves `keyword_mrr=1.000`, `vector_mrr=1.000`, `rrf_mrr=1.000`,
+  `rrf_ndcg@3=1.000`, `rrf_recall@3=1.000`, `rrf_precision@3=0.533` under the
+  hashing provider; it is a contract/regression baseline, not a human-judged
+  quality claim.
 - Embedding models have domain and language limitations; results may miss
-  narrowly worded topics. Real `BAAI/bge-small-en-v1.5` inference was not
-  exercised in the local verification environment because the optional ML
-  runtime was not installed; the deterministic `hashing` provider is for offline
-  tests only.
+  narrowly worded topics. A small real-CPU BGE benchmark (23 records) is
+  recorded in [live-eval-report.md](live-eval-report.md), but automated tests
+  use the deterministic `hashing` provider and the slim container image does
+  not bundle the ML runtime by default.
 - PostgreSQL FTS uses the `english` configuration, so non-English source text
   has limited keyword recall; semantic retrieval is the path for broader
   matching once embeddings are backfilled.

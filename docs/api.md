@@ -1,13 +1,14 @@
 # API Design
 
-**Status:** System, authentication/session, taxonomy, and profile endpoints are
-implemented (Phases 1–2) and consumed by the frontend through same-origin
-`/api/v1/*` rewrites. Phase 4 adds connector fetch/search/enqueue CLI commands
-and worker job handling. Phase 5 adds authenticated `POST /search` and
-`GET /search/{query_id}`, embedding CLI/worker jobs, and the `/workspace/search`
-UI. Project detail pages, saved items, comparisons, reports, roadmaps, and job
-polling remain planned for later phases and are not available yet. Implemented
-request/response schemas are published at `/openapi.json` and `/docs`.
+**Status:** All 11 roadmap phases are implemented. The versioned API covers
+system probes, authentication/sessions, taxonomy, profiles, hybrid search,
+project detail and views, saved projects, comparison matrices with an optional
+grounded AI summary seam, deterministic gap reports and roadmaps, the workspace
+dashboard, and owner-scoped job polling. Connector fetch/search, enrichment,
+and embedding ingestion remain CLI/worker surfaces rather than HTTP routes.
+Implemented request/response schemas are published at `/openapi.json` (29
+paths) and `/docs`; the browser consumes them through same-origin `/api/v1/*`
+rewrites.
 
 ## 1. Conventions
 
@@ -255,8 +256,10 @@ automatically logged in. Rate limited per client IP.
 | `projectscout_session` | `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` when `COOKIE_SECURE=true`, `Max-Age=SESSION_ABSOLUTE_TTL_SECONDS` | Opaque 256-bit session token; stored SHA-256-hashed in `auth_sessions.token_hash`. |
 | `projectscout_csrf` | Not `HttpOnly` (readable by frontend JS), `SameSite=Lax`, `Path=/`, `Secure` when `COOKIE_SECURE=true`, same `Max-Age` | CSRF companion token; its SHA-256 hash is stored on the session row. |
 
-- Every authenticated mutation (`POST /auth/logout`, `PUT /me/profile`,
-  `PUT /me/skills`, `PUT /me/domains`) requires an `X-CSRF-Token` header that
+- Every authenticated mutation (including `POST /auth/logout`,
+  `PUT /me/profile`, `PUT /me/skills`, `PUT /me/domains`, `POST /search`,
+  project view/save actions, comparisons and summaries, and report/roadmap
+  create/delete actions) requires an `X-CSRF-Token` header that
   matches both the `projectscout_csrf` cookie and the active session's stored
   CSRF hash. Failures return HTTP 403 `FORBIDDEN` (`CSRF validation failed.`).
 - Unauthenticated requests to protected routes return HTTP 401
@@ -270,14 +273,17 @@ automatically logged in. Rate limited per client IP.
 
 ### Token delivery
 
-No email provider is wired in Phase 2. `NoopTokenDelivery` is the default and
-discards verification/reset tokens. Setting `AUTH_DEV_LOG_TOKENS=true` (local
-development only; rejected in production) switches to `LoggingTokenDelivery`,
-which emits a structured `auth.dev_token_issued` log event with the raw token,
-type, email, and expiry so local flows can be completed. Integration tests
-inject a capturing adapter. In production, email verification and password
-reset cannot be completed by end users until an email delivery adapter is
-added; login and profile features do not depend on delivery.
+Token delivery is a server-side adapter seam. `AUTH_DEV_LOG_TOKENS=true`
+(local development only; rejected in production) emits a structured
+`auth.dev_token_issued` log event with the raw token, type, email, and expiry
+so local flows can be completed. Otherwise `EMAIL_PROVIDER=smtp` configures
+`SmtpTokenDelivery` (STARTTLS-capable `smtplib` in a worker thread) using
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
+`SMTP_FROM_EMAIL`, `SMTP_USE_TLS`, and `APP_PUBLIC_URL`; unit tests cover the
+adapter with mocked transports, while live SMTP delivery is not exercised
+automatically. Disabled delivery (`EMAIL_PROVIDER=noop`) discards tokens
+(`NoopTokenDelivery`). Integration tests inject a capturing adapter. Login and
+profile features do not depend on delivery.
 
 ## 4. Taxonomy Endpoints (Phase 2)
 
@@ -477,7 +483,139 @@ order, final scores, score contributions, and explanations are returned as
 snapshots, while project/source/tag/enrichment payloads are rehydrated from the
 current stored rows.
 
-## 7. Implemented Rate Limits (Phases 2 and 5)
+## 7. Project Detail, Saved Projects, Comparisons, and Grounded AI (Phase 6)
+
+All endpoints below require an authenticated session and return `404 NOT_FOUND`
+when a project or owned resource does not exist. Mutations also require the
+CSRF header and allowed `Origin`.
+
+### `GET /api/v1/projects/{project_id}`
+
+Returns `ProjectDetailRead`: `project` (the same separated source facts,
+provenance links with `retrieved_at`, derived tags, and heuristic enrichment
+shape used in search results), `is_saved`, `saved_at`, `view_count`,
+`last_viewed_at` (scoped to the current user), and `evidence_ids` containing
+the project UUID plus stored source UUIDs. Unknown projects return `404`.
+
+### `POST /api/v1/projects/{project_id}/views`
+
+Records a view for the authenticated user and returns HTTP `201` with
+`{id, project_id, viewed_at}`. Unknown projects return `404`. Rate limited per
+user (`PROJECT_VIEW_RATE_LIMIT_REQUESTS=120` per
+`PROJECT_VIEW_RATE_LIMIT_WINDOW_SECONDS=60`).
+
+### Saved projects
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `GET` | `/api/v1/saved-projects` | Owner-scoped list newest first: `{items: [{project_id, created_at, project}], total}`. |
+| `POST` | `/api/v1/saved-projects` | Body `{"project_id": "uuid"}` (`extra="forbid"`); returns HTTP `201` with `SavedProjectRead`. Saving is idempotent; unknown projects return `404`. |
+| `DELETE` | `/api/v1/saved-projects/{project_id}` | Idempotently removes the saved project and returns HTTP `204`. |
+
+### Comparisons
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `GET` | `/api/v1/comparisons` | Owner-scoped list newest first: `{items: [{id, title, project_ids, project_titles, summary_status, created_at, updated_at}], total}`. |
+| `POST` | `/api/v1/comparisons` | Body `{"project_ids": ["uuid", ...], "title": "optional"}`: 2–4 unique project UUIDs, `title` trimmed to max 160 chars (blank becomes `null`), unknown keys rejected. Returns HTTP `201` with `ComparisonDetailRead`. Rate limited per user (`COMPARISON_RATE_LIMIT_REQUESTS=30` per 60 s). Unknown project IDs return `422 VALIDATION_ERROR` with `details[0].location = ["body", "project_ids"]`. |
+| `GET` | `/api/v1/comparisons/{comparison_id}` | Reads an owned comparison (`404` for other users). |
+| `DELETE` | `/api/v1/comparisons/{comparison_id}` | Deletes an owned comparison and returns HTTP `204`. |
+| `POST` | `/api/v1/comparisons/{comparison_id}/summary` | Requests the optional grounded AI narrative for an owned comparison. |
+
+A comparison detail contains `id`, `title`, ordered `projects`, a `matrix` of
+rows labelled `source_fact`, `derived_tag`, or `heuristic_estimate` (cells
+carry `display`, `items`, `missing`, and optional `confidence`), an `evidence`
+registry (`id`, `kind`, `project_id`, `label`, optional `source`/`source_url`/
+`retrieved_at`), a `summary` block, and timestamps. Deterministic matrices work
+without any AI provider.
+
+`POST /comparisons/{comparison_id}/summary` returns `503 AI_DISABLED` when
+`AI_PROVIDER=disabled` (the default) before consuming the summary rate limit;
+the deterministic matrix remains readable. When a provider is configured the
+request is rate limited per user (`SUMMARY_RATE_LIMIT_REQUESTS=10` per
+`SUMMARY_RATE_LIMIT_WINDOW_SECONDS=3600`), sends only stored project/evidence
+context wrapped as untrusted data, and strictly validates the returned JSON:
+no URL/link keys or URL text, bounded prose/list lengths, project IDs and
+evidence IDs must belong to this comparison. Stable AI errors are
+`AI_PROVIDER_TIMEOUT` (`504`), `AI_PROVIDER_UNAVAILABLE` (`503`), and
+`AI_INVALID_OUTPUT` (`502`). A failed attempt is recorded as
+`summary.status="failed"` with error metadata; a completed attempt is stored
+with provider/model/prompt/schema versions and evidence references.
+
+## 8. Gap Analysis Reports and Roadmaps (Phase 7)
+
+These endpoints are deterministic and owner-scoped; no AI provider is required.
+They require an authenticated session and CSRF/origin checks on mutations.
+
+### Analysis reports (`/api/v1/analysis-reports`)
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `GET` | `/api/v1/analysis-reports` | Owner-scoped list newest first with report type, status, fit score, and matched/missing/uncertain counts. |
+| `POST` | `/api/v1/analysis-reports` | Body `{"project_id": "uuid", "report_type": "fit"|"gap"|"combined", "include_ai_narrative": false}` (`report_type` defaults to `combined`, `extra="forbid"`). Returns HTTP `201`. Unknown projects return `404`. |
+| `GET` | `/api/v1/analysis-reports/{report_id}` | Reads an owned report with content, evidence references, and deterministic provider metadata (`deterministic` / `rule-engine-v1`); `404` otherwise. |
+| `DELETE` | `/api/v1/analysis-reports/{report_id}` | Deletes an owned report and returns HTTP `204`. |
+
+Report content classifies project requirements as `matched`, `missing`, or
+`uncertain` with rationales and evidence IDs, never assuming unlisted skills.
+If `include_ai_narrative=true`, deterministic analysis still completes and the
+content marks `ai_status="unavailable"` with an explanatory error; no AI call
+is made by this endpoint.
+
+### Roadmaps (`/api/v1/roadmaps`)
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `GET` | `/api/v1/roadmaps` | Owner-scoped list newest first with project title, status, estimated hours, and milestone count. |
+| `POST` | `/api/v1/roadmaps` | Body `{"project_id": "uuid", "weekly_hours": 1..80?, "target_duration": DurationBucket?, "include_ai_narrative": false}` (`extra="forbid"`; booleans rejected for `weekly_hours`). Falls back to the saved profile's weekly hours (or 10) and duration. Returns HTTP `201`. Unknown projects return `404`. |
+| `GET` | `/api/v1/roadmaps/{roadmap_id}` | Reads an owned roadmap with heuristic milestones, evidence references, and deterministic metadata; `404` otherwise. |
+| `DELETE` | `/api/v1/roadmaps/{roadmap_id}` | Deletes an owned roadmap and returns HTTP `204`. |
+
+Roadmap content is an ordered five-milestone plan across `prerequisites`,
+`foundation`, `implementation`, `validation`, and `wrap_up`, with missing
+skills addressed first, heuristic hours/weeks labelled as estimates,
+validation checkpoints, evidence gaps, and no external course links. If
+`include_ai_narrative=true`, the same explicit `ai_status="unavailable"`
+marker is returned.
+
+## 9. Workspace Dashboard and Job Polling (Phase 8)
+
+### `GET /api/v1/me/dashboard`
+
+Requires authentication. Returns live owner-scoped data:
+
+```json
+{
+  "counts": {
+    "saved_projects": 0,
+    "comparisons": 0,
+    "analysis_reports": 0,
+    "roadmaps": 0,
+    "searches": 0,
+    "project_views": 0
+  },
+  "recent_searches": [
+    {"id": "…", "query_text": "…", "embedding_model": "…", "created_at": "…"}
+  ],
+  "recent_views": [
+    {"project_id": "…", "project_title": "…", "viewed_at": "…"}
+  ]
+}
+```
+
+`recent_searches` and `recent_views` each contain at most the five most recent
+items for the authenticated user.
+
+### `GET /api/v1/jobs/{job_id}`
+
+Requires authentication. Returns job metadata (`id`, `job_type`, `status`,
+`payload`, `priority`, `attempts`, `max_attempts`, `idempotency_key`,
+timestamps/lease fields, `result`, and error fields) only when the job's
+`user_id` belongs to the current user. Jobs owned by another user, system jobs
+with no owner, and unknown IDs return `404 NOT_FOUND`. No HTTP endpoint creates
+jobs yet; operators enqueue them with the CLI/worker surface described below.
+
+## 10. Implemented Rate Limits (Phases 2, 5, and 6)
 
 Fixed-window counters live in `rate_limit_counters` in PostgreSQL, so limits are
 shared across API instances. Auth defaults use a 15-minute window
@@ -491,6 +629,13 @@ shared across API instances. Auth defaults use a 15-minute window
 | `POST /auth/password-reset/request` | client IP + normalized account email | `PASSWORD_RESET_RATE_LIMIT_IP=20`, `PASSWORD_RESET_RATE_LIMIT_ACCOUNT=5` |
 | `POST /auth/password-reset/confirm` | client IP | `PASSWORD_RESET_CONFIRM_RATE_LIMIT_IP=20` |
 | `POST /search` | authenticated user | `SEARCH_RATE_LIMIT_REQUESTS=30` per `SEARCH_RATE_LIMIT_WINDOW_SECONDS=60` |
+| `POST /projects/{id}/views` | authenticated user | `PROJECT_VIEW_RATE_LIMIT_REQUESTS=120` per `PROJECT_VIEW_RATE_LIMIT_WINDOW_SECONDS=60` |
+| `POST /comparisons` | authenticated user | `COMPARISON_RATE_LIMIT_REQUESTS=30` per `COMPARISON_RATE_LIMIT_WINDOW_SECONDS=60` |
+| `POST /comparisons/{id}/summary` | authenticated user (after AI-enabled check) | `SUMMARY_RATE_LIMIT_REQUESTS=10` per `SUMMARY_RATE_LIMIT_WINDOW_SECONDS=3600` |
+
+Per-user buckets use `scope:user:<digest>` keys (`project_view`, `comparison`,
+`comparison_summary`, `search`). Reports and roadmaps currently have no
+dedicated rate limit; their inputs are bounded and deterministic.
 
 Identifiers are SHA-256-hashed into bucket keys. Counters are incremented and
 committed before returning HTTP 429 so blocked attempts remain limited.
@@ -499,7 +644,7 @@ not production). The client IP is the TCP peer address unless
 `TRUSTED_PROXY_HOPS` (0–5) is configured, in which case the corresponding
 entry from `X-Forwarded-For` is used when it parses as an IP address.
 
-## 8. Connector and Embedding CLI / Worker Surface (Not HTTP)
+## 11. Connector, Enrichment, and Embedding CLI / Worker Surface (Not HTTP)
 
 These commands operate on the backend database and source APIs; they are not
 exposed through FastAPI and have no browser/UI surface yet. All commands print
@@ -517,6 +662,7 @@ python -m app.cli search huggingface QUERY [--resource {model,dataset,space}] [-
 python -m app.cli enqueue JOB_TYPE [--payload JSON_OBJECT]
     [--idempotency-key KEY] [--priority N] [--max-attempts N]
 
+python -m app.cli enrich [--project UUID ...] [--limit N] [--force]
 python -m app.cli embed [--project UUID ...] [--limit N] [--force]
 ```
 
@@ -553,51 +699,42 @@ python -m app.cli embed [--project UUID ...] [--limit N] [--force]
   `EMBEDDING_DEPENDENCY_MISSING`, `EMBEDDING_MODEL_LOAD_FAILED`,
   `EMBEDDING_ENCODE_FAILED`, and `EMBEDDING_INVALID_VECTOR`; no placeholder
   vectors are written.
+- **Enrichment (`enrich`):** runs deterministic rule-based enrichment/tagging
+  (`rule-v1`) for selected projects or up to `--limit` projects (default 100),
+  skipping already-enriched records unless `--force` is set; prints a JSON
+  summary. Derived technologies/domains/categories keep provenance separate from
+  source facts.
 - **Worker job types:** `github_fetch`, `github_search`, `arxiv_fetch`,
-  `arxiv_search`, `huggingface_fetch`, and `huggingface_search` (Phase 4), plus
+  `arxiv_search`, `huggingface_fetch`, and `huggingface_search` (Phase 4),
   `embed_project` (`{project_id, force?}`) and `embedding_backfill`
-  (`{project_ids?, limit?, force?}`) (Phase 5). Payload contracts are listed in
+  (`{project_ids?, limit?, force?}`) (Phase 5), plus `enrich_project`
+  (`{project_id, force?}`) and `enrichment_backfill`
+  (`{project_ids?, limit?, force?}`) (Phase 8). Payload contracts are listed in
   [architecture.md](architecture.md#6-background-processing). The worker stores
   the same outcome/error JSON in the job result/error fields; `EmbeddingError`
   maps to a worker failure preserving code, message, and retry classification.
-- **No public polling API yet:** `GET /jobs/{job_id}` remains planned; inspect
-  jobs directly in PostgreSQL or via CLI output for now.
+- **Job polling:** authenticated `GET /jobs/{job_id}` exposes owner-scoped job
+  status/result metadata (see section 9). Jobs enqueued from the CLI have no
+  owning user and therefore return `404` through this endpoint.
 
-## 9. Planned API Surface (Later Phases)
+## 12. API Boundaries and Deferred Surfaces
 
-These routes are **design targets**, not implemented behavior. Final request and
-response schemas will be added with their phases and exposed in OpenAPI.
+All planned MVP HTTP routes from the original design are implemented; there are
+no placeholder or design-target routes left in the API surface. Remaining
+operational boundaries are deliberate:
 
-### Projects
+- Connector fetch/search/ingest and enrichment/embedding backfills are
+  CLI/worker surfaces only; there is no HTTP or browser screen for triggering
+  source ingestion or enqueueing jobs.
+- Gap reports and roadmaps are synchronous deterministic computations; they are
+  not job-backed, and `include_ai_narrative` currently reports
+  `ai_status="unavailable"` rather than calling a provider.
+- The optional grounded AI seam is wired into comparison summaries only, with
+  `AI_PROVIDER=disabled` as the default returning `503 AI_DISABLED`.
+- Cross-source/fuzzy deduplication, retention cleanup, and public catalog
+  browsing remain future work.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/projects/{project_id}` | Project detail with source records, attribution, `retrieved_at`, evidence tags, and derived fields labelled. |
-| `POST` | `/projects/{project_id}/views` | Record a project view for the authenticated user (or accepted anonymous view policy). |
-
-### Saved projects, comparisons, and reports
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/saved-projects` | List own saved projects. |
-| `POST` | `/saved-projects` | Save a project for the current user. |
-| `DELETE` | `/saved-projects/{project_id}` | Remove a saved project. |
-| `POST` | `/comparisons` | Create a comparison for a selected set of project IDs; return deterministic feature matrix. |
-| `GET` | `/comparisons` | List own comparisons. |
-| `GET` | `/comparisons/{comparison_id}` | Read comparison with projects, evidence, and optional generated summary status. |
-| `POST` | `/comparisons/{comparison_id}/summary` | Request optional AI narrative; returns 503 when AI is disabled; output validated and evidence-referenced. |
-| `POST` | `/analysis-reports` | Request gap/fit analysis report for a project (job-backed or synchronous per phase design). |
-| `GET` | `/analysis-reports/{report_id}` | Read report status/content, provider metadata, and evidence references. |
-| `POST` | `/roadmaps` | Request an evidence-grounded roadmap for a target project and constraints. |
-| `GET` | `/roadmaps` | List own generated roadmaps. |
-| `GET` | `/roadmaps/{roadmap_id}` | Read roadmap, status, and evidence references. |
-| `GET` | `/jobs/{job_id}` | Poll status/result metadata for own job-backed operations. |
-
-Long-running generation and connector work uses `jobs`. Endpoints that trigger
-AI while no provider is configured return HTTP 503 with a stable error code;
-non-AI features continue to work.
-
-## 10. Pagination, Limits, and Rate Controls
+## 13. Pagination, Limits, and Rate Controls
 
 - List endpoints use bounded `limit` and cursor or offset pagination defined
   with the endpoint in its phase (`POST /search` accepts `limit` 1–50, default
@@ -605,11 +742,11 @@ non-AI features continue to work.
 - Request body sizes, string lengths, comparison set sizes, and query lengths
   are bounded by Pydantic validators (for example profile limits and search
   limits above).
-- Sensitive endpoints (auth and search now; AI generation later) are rate
-  limited using `rate_limit_counters` and return HTTP 429 (`RATE_LIMITED`) with
-  retry guidance.
+- Sensitive endpoints (auth, search, project views, comparison creation, and
+  AI summary generation) are rate limited using `rate_limit_counters` and
+  return HTTP 429 (`RATE_LIMITED`) with retry guidance.
 
-## 11. Response Data Rules
+## 14. Response Data Rules
 
 - Source facts, heuristic estimates, and AI-generated content use distinct
   fields/objects so the frontend never has to guess their origin.

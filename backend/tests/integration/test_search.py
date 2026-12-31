@@ -37,6 +37,7 @@ from app.models.taxonomy import AcademicBranch, Category, Domain, Skill
 from app.services.embeddings import (
     HashingEmbeddingProvider,
     backfill_project_embeddings,
+    clear_embedding_provider_cache,
 )
 from app.services.jobs import enqueue_job
 from app.worker import run_worker_once
@@ -353,43 +354,54 @@ async def test_hybrid_search_ranks_fts_matches_persists_and_reads_back(
 async def test_keyword_only_retrieval_degrades_without_embedding_runtime(
     client_factory,
     session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client = await client_factory(embedding_provider="sentence_transformers")
-    await register_and_login(client)
-    headers = csrf_headers(client)
-    matching_id = await _seed_project(
-        session_factory,
-        title="Machine Learning Vision Notes",
-        summary="Keyword searchable vision project.",
-        domain_slugs=("machine-learning",),
-    )
+    import app.services.embeddings as embeddings_module
 
-    response = await client.post(
-        "/api/v1/search",
-        json={"query": "vision"},
-        headers=headers,
-    )
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload["embedding_model"] is None
-    assert payload["retrieval"] == {
-        "mode": "keyword_only",
-        "degraded_reason": "EMBEDDING_UNAVAILABLE",
-    }
-    assert [item["project"]["id"] for item in payload["results"]] == [str(matching_id)]
-    result = payload["results"][0]
-    components = result["score_contributions"]["components"]
-    assert components["semantic"]["status"] == "missing_evidence"
-    assert components["semantic"]["score"] is None
-    assert "semantic" in result["score_contributions"]["missing_evidence"]
-    assert components["keyword"]["status"] == "scored"
-    assert components["keyword"]["score"] == 1.0
-    assert "Semantic similarity was unavailable for this result" in result["explanation"]
+    def missing_module(name: str) -> object:
+        raise ImportError(name)
 
-    replay = await client.get(f"/api/v1/search/{payload['query_id']}")
-    assert replay.status_code == 200
-    assert replay.json()["retrieval"] == payload["retrieval"]
-    assert replay.json()["embedding_model"] is None
+    clear_embedding_provider_cache()
+    monkeypatch.setattr(embeddings_module.importlib, "import_module", missing_module)
+    try:
+        client = await client_factory(embedding_provider="sentence_transformers")
+        await register_and_login(client)
+        headers = csrf_headers(client)
+        matching_id = await _seed_project(
+            session_factory,
+            title="Machine Learning Vision Notes",
+            summary="Keyword searchable vision project.",
+            domain_slugs=("machine-learning",),
+        )
+
+        response = await client.post(
+            "/api/v1/search",
+            json={"query": "vision"},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["embedding_model"] is None
+        assert payload["retrieval"] == {
+            "mode": "keyword_only",
+            "degraded_reason": "EMBEDDING_UNAVAILABLE",
+        }
+        assert [item["project"]["id"] for item in payload["results"]] == [str(matching_id)]
+        result = payload["results"][0]
+        components = result["score_contributions"]["components"]
+        assert components["semantic"]["status"] == "missing_evidence"
+        assert components["semantic"]["score"] is None
+        assert "semantic" in result["score_contributions"]["missing_evidence"]
+        assert components["keyword"]["status"] == "scored"
+        assert components["keyword"]["score"] == 1.0
+        assert "Semantic similarity was unavailable for this result" in result["explanation"]
+
+        replay = await client.get(f"/api/v1/search/{payload['query_id']}")
+        assert replay.status_code == 200
+        assert replay.json()["retrieval"] == payload["retrieval"]
+        assert replay.json()["embedding_model"] is None
+    finally:
+        clear_embedding_provider_cache()
 
 
 async def test_search_hard_filters_are_exact_and_validated(

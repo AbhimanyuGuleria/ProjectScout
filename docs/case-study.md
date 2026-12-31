@@ -32,10 +32,10 @@ ProjectScout is a **modular monolith** backed by **PostgreSQL 16 + pgvector**:
   Tailwind CSS 4. Talks only to same-origin `/api/v1/*`, rewritten server-side
   to FastAPI (`BACKEND_URL`).
 - **Backend API:** FastAPI, SQLAlchemy 2 async, asyncpg, Pydantic v2,
-  Argon2id, structlog. Exposes **28 versioned OpenAPI paths** covering system
+  Argon2id, structlog. Exposes **29 versioned OpenAPI paths** covering system
   health/readiness, auth/sessions, taxonomy, profiles, hybrid search, projects,
-  saved items, comparisons, gap analysis reports, roadmaps, and dashboard
-  summary.
+  saved items, comparisons, gap analysis reports, roadmaps, dashboard summary,
+  and owner-scoped job polling.
 - **Background Worker:** Same codebase claiming durable jobs from PostgreSQL
   via `FOR UPDATE SKIP LOCKED` with lease recovery and exponential backoff (no
   Redis/Celery).
@@ -90,9 +90,9 @@ ProjectScout is a **modular monolith** backed by **PostgreSQL 16 + pgvector**:
 | Suite | Result |
 | --- | --- |
 | Backend Ruff lint & format | `All checks passed!` |
-| Backend strict `mypy app` | `Success: no issues found in 71 source files` |
-| Backend unit + eval tests (`pytest tests/unit -q`) | **`237 passed`** |
-| Backend PostgreSQL integration tests (`pytest tests/integration -q`) | **`66 passed`** |
+| Backend strict `mypy app` | `Success: no issues found in 73 source files` |
+| Backend unit + eval tests (`pytest tests/unit -q`) | **`243 passed`** |
+| Backend PostgreSQL integration tests (`pytest tests/integration -q`) | **`68 passed`** |
 | Frontend ESLint + strict TypeScript | Passed (0 errors) |
 | Frontend Vitest unit tests | **`66 passed`** (4 files) |
 | Frontend production build (`next build`) | **`16/16` routes built** |
@@ -107,14 +107,19 @@ Offline synthetic regression fixture (`backend/tests/fixtures/eval/golden_querie
 - **Docker runtime not executed locally:** Docker CLI is unavailable on the
   development host; Compose config and Dockerfiles are reviewed and ready for
   verification in CI / Docker-capable environments.
-- **ML runtime not installed locally:** `sentence-transformers` / `torch` are
-  optional and absent on the dev machine; real `BAAI/bge-small-en-v1.5`
-  inference quality/latency must be benchmarked once installed.
+- **ML runtime and benchmark:** the local backend venv now has
+  `sentence-transformers` / `torch` installed, and a real `BAAI/bge-small-en-v1.5`
+  CPU benchmark against the hashing baseline is recorded in
+  [live-eval-report.md](live-eval-report.md). The slim Docker image does not
+  bundle that runtime by default, and automated tests still use deterministic
+  hashing/stub paths.
 - **Live LLM providers not exercised locally:** `AI_PROVIDER=disabled` is the
   default; grounding and prompt-injection tests ran against deterministic stubs.
-- **Email delivery adapter:** verification/reset tokens use a dev logger in
-  local development and require an SMTP or transactional email adapter in
-  production.
+- **SMTP delivery:** an SMTP adapter and local dev-log token mode are
+  implemented; live SMTP delivery was not exercised here and production still
+  needs real SMTP/transactional email credentials.
 - **Live catalog evaluation:** the Phase 9 golden-query fixture is synthetic
   and offline; human-judged relevance evaluation on real ingested GitHub/arXiv/
-  Hugging Face records is the next empirical step before tuning weights.
+  Hugging Face records is the next empirical step before tuning weights (the
+  live-report benchmark used 23 real records but not full human relevance
+  judgments).

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.enums import SourceName
 from app.models.projects import Project, ProjectSource
+from app.services.jobs import enqueue_job
 from tests.integration.support import csrf_headers, register_and_login
 
 pytestmark = pytest.mark.integration
@@ -85,3 +86,39 @@ async def test_dashboard_counts_and_owner_isolation(
     assert other["counts"]["saved_projects"] == 0
     assert other["counts"]["comparisons"] == 0
     assert other["counts"]["roadmaps"] == 0
+
+
+async def test_job_polling_is_authenticated_and_owner_scoped(
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    login_body = await register_and_login(client, email="job-owner@example.com")
+    owner_id = UUID(login_body["user"]["id"])
+    async with session_factory() as session:
+        owned_job, _ = await enqueue_job(
+            session,
+            "embedding_backfill",
+            {"limit": 1},
+            idempotency_key="owned-job",
+            user_id=owner_id,
+        )
+        system_job, _ = await enqueue_job(
+            session,
+            "embedding_backfill",
+            {"limit": 1},
+            idempotency_key="system-job",
+        )
+        owned_job_id = owned_job.id
+        system_job_id = system_job.id
+
+    fetched = await client.get(f"/api/v1/jobs/{owned_job_id}")
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["id"] == str(owned_job_id)
+
+    await register_and_login(client, email="job-other@example.com")
+    assert (await client.get(f"/api/v1/jobs/{owned_job_id}")).status_code == 404
+    assert (await client.get(f"/api/v1/jobs/{system_job_id}")).status_code == 404
+    assert (await client.get(f"/api/v1/jobs/{uuid4()}")).status_code == 404
+
+    client.cookies.clear()
+    assert (await client.get(f"/api/v1/jobs/{owned_job_id}")).status_code == 401

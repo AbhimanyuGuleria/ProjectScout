@@ -67,7 +67,7 @@ const PROFICIENCY_DOTS: Record<SkillProficiency, string> = {
   advanced: "bg-mint-400",
 };
 
-const UPCOMING_PHASES = [
+const LIVE_PHASES = [
   {
     phase: "Phase 3",
     status: "Live now",
@@ -826,7 +826,7 @@ export function WorkspaceOverview() {
               <div>
                 <p className="eyebrow text-signal-300">Delivery horizon</p>
                 <h2 className="mt-2 text-xl font-semibold tracking-[-0.025em] text-white">
-                  What is live and what comes next
+                  What is live across ProjectScout
                 </h2>
               </div>
               <p className="max-w-md text-[13px] leading-5 text-slate-400">
@@ -836,7 +836,7 @@ export function WorkspaceOverview() {
             </div>
 
             <ol className="relative mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {UPCOMING_PHASES.map((item) => {
+              {LIVE_PHASES.map((item) => {
                 const Icon = item.icon;
                 return (
                   <li

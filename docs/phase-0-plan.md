@@ -2,9 +2,10 @@
 
 **Status:** Approved baseline for implementation. Phase 1 was authorized with
 “approved start phase 1”; **Phases 1–11 are all implemented and verified
-locally** (with the Docker, optional ML runtime, live-source, live AI provider,
-and email-delivery caveats in [progress.md](progress.md)). See
-[case-study.md](case-study.md) for the portfolio summary.
+locally** (with the Docker runtime, live-source, live AI provider, and SMTP
+delivery caveats in [progress.md](progress.md)). See
+[case-study.md](case-study.md) for the portfolio summary and
+[live-eval-report.md](live-eval-report.md) for the real local BGE benchmark.
 
 This document records the product, architecture, scope, and delivery decisions
 approved in Phase 0. Detailed designs live in the linked documents:
@@ -17,6 +18,7 @@ approved in Phase 0. Detailed designs live in the linked documents:
 - [Security model](security.md)
 - [Deployment guide](deployment.md)
 - [Current progress and verification](progress.md)
+- [Phase 5 progress and verification (archived)](phase-5-progress.md)
 - [Phase 4 progress and verification (archived)](phase-4-progress.md)
 - [Phase 3 progress and verification (archived)](phase-3-progress.md)
 - [Phase 2 progress and verification (archived)](phase-2-progress.md)
@@ -132,12 +134,11 @@ See [architecture.md](architecture.md) and
 
 ## 5. Data, API, and AI Baseline
 
-- Planned schema covers 30 tables across identity/profile, taxonomy, projects and
-  sources, search and personalization, and platform operations. See
+- The implemented schema covers 30 tables across identity/profile, taxonomy,
+  projects and sources, search and personalization, and platform operations. See
   [database.md](database.md).
-- API conventions and the implemented system/auth/taxonomy/profile endpoints
-  are documented in [api.md](api.md). Later-phase endpoints are explicitly
-  marked planned.
+- API conventions and all implemented endpoints through Phase 11 are documented
+  in [api.md](api.md); deferred surfaces are listed explicitly there.
 - Retrieval and ranking weights:
 
 | Component | Weight |
@@ -193,17 +194,21 @@ ProjectScout/
 Estimated effort for a solo developer: **8–12 weeks**, depending on connector
 coverage, AI evaluation depth, and deployment hardening.
 
-**Current authorization:** Phases 1–5 are complete and verified locally. Stop
-before Phase 6 until the user approves it.
+**Current authorization:** All phases 1–11 are complete and verified locally;
+no phase work remains pending. See [progress.md](progress.md) for the final
+verification snapshot and honest environment boundaries.
 
 ## 8. Quality, Security, and Risks
 
 ### Testing and evaluation
 
 Each phase must leave working code, automated checks, and updated documentation.
-Phase 5 adds deterministic embedding/retrieval/ranking unit and PostgreSQL
-integration tests; Phase 9 formalizes retrieval/ranking quality metrics, broader
-connector fixtures, and AI grounding evaluation. See [evaluation.md](evaluation.md).
+The completed suites include deterministic embedding/retrieval/ranking unit and
+PostgreSQL integration tests, connector fixtures/worker coverage, Phase 6–8
+project/comparison/summary/planning/dashboard tests, Phase 9’s golden-query
+fixture and adversarial AI grounding tests, and frontend lint/typecheck/unit/
+build gates. See [evaluation.md](evaluation.md) and
+[progress.md](progress.md).
 
 ### Security and privacy
 
@@ -238,4 +243,8 @@ treated as untrusted input. See [security.md](security.md).
   [phase-4-progress.md](phase-4-progress.md).
 - User said “continue” after Phase 4 completion, authorizing Phase 5. Phase 5
   (retrieval and ranking) is implemented and verified locally per
-  [progress.md](progress.md). Phase 6 has not started and awaits user approval.
+  [phase-5-progress.md](phase-5-progress.md).
+- Subsequent user direction authorized completing the remaining roadmap work
+  (Phases 6–11) and publishing the repository. Final status, verification
+  evidence, and environment caveats are recorded in
+  [progress.md](progress.md).

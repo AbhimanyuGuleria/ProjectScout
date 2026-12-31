@@ -21,5 +21,4 @@ flowchart LR
     API -->|"SQL / asyncpg"| DB
     Worker -->|"SQL / job claiming"| DB
     Worker -->|"connector calls"| Sources
-    Worker -->|"validated structured output"| AI
-    API -->|"optional structured output"| AI
+    API -->|"optional validated summary output"| AI

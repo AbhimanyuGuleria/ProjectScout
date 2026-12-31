@@ -7,6 +7,15 @@ x-backend-env: &backend-env
   # Optional source API tokens; empty values disable authenticated requests.
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
   HUGGINGFACE_TOKEN: ${HUGGINGFACE_TOKEN:-}
+  # Optional server-side SMTP delivery for verification/reset links.
+  EMAIL_PROVIDER: ${EMAIL_PROVIDER:-noop}
+  APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-no-reply@projectscout.example}
+  SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
   # Phase 5 embeddings, retrieval, and ranking. The default
   # `sentence_transformers` provider needs the optional ML runtime; without it
   # search degrades to keyword-only and embedding jobs fail clearly.
@@ -24,8 +33,19 @@ x-backend-env: &backend-env
   SEARCH_RATE_LIMIT_WINDOW_SECONDS: ${SEARCH_RATE_LIMIT_WINDOW_SECONDS:-60}
   RANKING_FRESHNESS_HORIZON_DAYS: ${RANKING_FRESHNESS_HORIZON_DAYS:-730}
   RANKING_WEIGHTS: ${RANKING_WEIGHTS:-}
-  # Phase 6 optional AI provider seam (disabled by default; no secrets committed).
+  # Phase 6 saved/comparison rate limits and optional AI provider seam
+  # (disabled by default; no secrets committed).
+  PROJECT_VIEW_RATE_LIMIT_REQUESTS: ${PROJECT_VIEW_RATE_LIMIT_REQUESTS:-120}
+  PROJECT_VIEW_RATE_LIMIT_WINDOW_SECONDS: ${PROJECT_VIEW_RATE_LIMIT_WINDOW_SECONDS:-60}
+  COMPARISON_RATE_LIMIT_REQUESTS: ${COMPARISON_RATE_LIMIT_REQUESTS:-30}
+  COMPARISON_RATE_LIMIT_WINDOW_SECONDS: ${COMPARISON_RATE_LIMIT_WINDOW_SECONDS:-60}
+  SUMMARY_RATE_LIMIT_REQUESTS: ${SUMMARY_RATE_LIMIT_REQUESTS:-10}
+  SUMMARY_RATE_LIMIT_WINDOW_SECONDS: ${SUMMARY_RATE_LIMIT_WINDOW_SECONDS:-3600}
   AI_PROVIDER: ${AI_PROVIDER:-disabled}
+  AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-30}
+  AI_MAX_RETRIES: ${AI_MAX_RETRIES:-1}
+  AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-1200}
+  AI_MAX_CONTEXT_CHARS: ${AI_MAX_CONTEXT_CHARS:-12000}
   OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
   OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2}
   OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}

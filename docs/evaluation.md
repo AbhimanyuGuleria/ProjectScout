@@ -1,22 +1,19 @@
 # Evaluation Approach
 
-**Status:** Strategy baseline. Phase 1 established static checks, unit tests,
-integration tests for PostgreSQL/pgvector, and a CI skeleton. Phase 2 added
-migration round-trip/model-parity tests and database-backed integration coverage
-for auth, sessions, CSRF/origin checks, rate limiting, profiles, taxonomy
-seeding, and the CLI. Phase 3 added ESLint, strict TypeScript, production build,
-50 Vitest unit tests for the API client/validation/profile logic, and external
-browser QA in desktop and mobile Chrome with axe-core accessibility scans
-(Phase 5 expands the Vitest suite to 64 tests with search helper/API-client
-cases). Phase 4 adds offline connector/worker unit and PostgreSQL integration coverage:
-normalized parsing for GitHub, arXiv, and Hugging Face fixtures, bounded HTTP
-behavior, cache/rate limits, provenance/deduplication, job claiming/leasing/
-retries, and connector CLI JSON output. Phase 5 adds deterministic embedding,
-RRF retrieval, ranking, search API persistence/ownership/rate-limit, embedding
-job/CLI, and frontend search helper/API-client coverage (219 unit + 62
-PostgreSQL integration tests; 64 Vitest tests) using the offline hashing
-embedding provider. Judged retrieval/ranking quality evaluation and AI
-evaluations remain future phases (Phase 9 and Phases 6–9).
+**Status:** All 11 roadmap phases are implemented. Verification now combines
+static checks, backend unit tests, PostgreSQL 16 + pgvector integration tests,
+offline connector fixtures, the Phase 9 golden-query fixture, adversarial AI
+grounding/URL-injection tests, an external Phase 3 browser axe-core QA record,
+and frontend lint/typecheck/Vitest/production-build gates.
+
+Current gate totals recorded in [progress.md](progress.md): **243 backend unit
+tests + 68 PostgreSQL integration tests = 311 backend tests**; **66 Vitest unit
+tests across 4 files**; Ruff format/lint, strict mypy (`73` source files),
+frontend ESLint/strict TypeScript, and a **16/16 route** Next.js production
+build all pass. Integration tests use the deterministic hashing embedding
+provider, mocked SMTP transports, and stub AI providers; live source/LLM/SMTP
+calls are not part of CI. A separate real local CPU BGE benchmark on 23
+ingested records is recorded in [live-eval-report.md](live-eval-report.md).
 
 ## 1. Evaluation Goals
 
@@ -34,16 +31,16 @@ evaluations remain future phases (Phase 9 and Phases 6–9).
 
 | Layer | Scope | Gate |
 | --- | --- | --- |
-| Backend unit | Config parsing and production guards, middleware/request IDs, error envelopes, readiness states, Argon2id/token/cookie helpers, request schemas, origin/client-IP dependencies, token delivery adapters, seed-data consistency, connector HTTP/URL safety and parsers, cache hashing/worker helpers, embedding providers/document composition, RRF/ranking math, explanation templates, search schemas | Runs on every PR without a database. |
-| Backend integration | PostgreSQL + pgvector extension, migration upgrade/downgrade/model-parity, constraint/index behavior, generated full-text search and pgvector queries, auth/session/verification/reset flows, CSRF/origin enforcement, rate limits, profile/skills/domains isolation, taxonomy APIs and idempotent seeding, connector cache/provenance/dedup/errors, job worker claiming/leases/retries, connector CLI JSON output, embedding backfill, hybrid RRF search/filter/validation/ownership/persistence, search rate limits, embedding jobs/CLI | Runs on every PR with `pgvector/pgvector:pg16` service. |
+| Backend unit | Config parsing and production guards, middleware/request IDs, error envelopes, readiness states, Argon2id/token/cookie helpers, request schemas, origin/client-IP dependencies, token delivery (including mocked SMTP), seed-data consistency, connector HTTP/URL safety and parsers, cache hashing/worker helpers, embedding providers/document composition, RRF/ranking math, explanation templates, search schemas, enrichment, comparisons/AI validation, planning, golden-query evaluation | Runs on every PR without a database (243 tests). |
+| Backend integration | PostgreSQL + pgvector extension, migration upgrade/downgrade/model-parity, constraint/index behavior, generated full-text search and pgvector queries, auth/session/verification/reset flows, CSRF/origin enforcement, rate limits, profile/skills/domains isolation, taxonomy APIs and idempotent seeding, connector cache/provenance/dedup/errors, job worker claiming/leases/retries, connector CLI JSON output, enrichment/embedding backfill and jobs, hybrid RRF search/filter/validation/ownership/persistence, Phase 6 every project/saved/comparison/AI-summary flow, Phase 7 reports/roadmaps, Phase 8 dashboard and owner-scoped job polling | Runs on every PR with `pgvector/pgvector:pg16` service (68 tests). |
 | Connector fixtures | Committed JSON/XML payloads for GitHub repository/search, arXiv feed/empty feed, and Hugging Face model/search; mocked HTTP transports exercise parsing, validation, rate-limit/backoff, provenance/`retrieved_at`, and deduplication without live network calls | Offline; fixture files are committed. Optional live smoke tests are non-gating and not run in CI. |
-| API/contract | Auth, validation, error codes, pagination, ownership checks, CSRF/cookie behavior, search request/response contract, score breakdown shape (auth/profile in Phase 2; connector CLI in Phase 4; search in Phase 5; later HTTP resources added with their endpoints) | Integration/contract tests with isolated database state. |
-| Frontend | ESLint, strict TypeScript, production build, 64 Vitest unit tests for the API client, validation, profile logic, and search helpers, plus external desktop/mobile Chrome QA with axe-core scans (Phase 5 search UI verified by static gates/unit tests/build, browser QA not rerun). | Runs on every PR; browser QA is external and not yet an in-repo gate. |
-| End-to-end | Register/login, verify/reset (with email adapter test double), build profile, search, inspect evidence, save, compare, generate roadmap | Seeded dedicated test DB and stub AI/email adapters; no production data. |
-| Evaluation harness | Retrieval/ranking metrics, AI grounding checks, prompt-injection fixtures | Scheduled and before releases; reports archived in docs. |
+| API/contract | Auth, validation, error codes, ownership checks, CSRF/cookie behavior, search/project/saved/comparison/summary/report/roadmap/dashboard/job contracts and evidence labels | Integration/contract tests with isolated database state. |
+| Frontend | ESLint, strict TypeScript, production build, 66 Vitest unit tests for the API client, validation, profile logic, labels, and search helpers, plus external desktop/mobile Chrome QA with axe-core scans for Phase 3 screens (later Phase 5–8 screens verified by static gates/unit tests/build, browser QA not rerun). | Runs on every PR; browser QA is external and not yet an in-repo gate. |
+| End-to-end | Integration journeys cover register/login, verify/reset with capturing delivery, profile, search/replay, project detail/views, save, compare, grounded stub AI summary, reports/roadmaps, dashboard, and job polling | Seeded dedicated test DB and stub AI/capturing delivery adapters; no production data. |
+| Evaluation harness | Golden-query retrieval/ranking metrics, AI grounding/URL-rejection checks, prompt-injection fixtures | Runs in unit tests and before releases; reports/results archived in docs. |
 | Infrastructure | Compose config validation, Docker image build, health/readiness probes, migration run | CI and deployment checks (Compose runtime not yet executed locally; see progress). |
 
-## 3. Verification Scope Through Phase 5
+## 3. Verification Scope Through Phase 11
 
 ### Backend gates
 
@@ -176,18 +173,26 @@ checks (ESLint, TypeScript, Vitest unit tests, production build) and
   normalization, retrieval-mode descriptions, attribution filtering, safe
   `http(s)` link validation, and `api.search.run/get` transport/CSRF/
   session-expiry behavior.
-- **Not measured yet:** real `BAAI/bge-small-en-v1.5` embedding quality/latency
-  (optional ML runtime not installed on the verification machine), judged
-  relevance datasets, Recall@k/precision/MRR/nDCG, catalog-scale latency, and
-  browser E2E/axe checks for the new search page.
+- **Live benchmark note:** a later Phase 11 benchmark on 23 real ingested
+  records measured cached `BAAI/bge-small-en-v1.5` CPU latency and top results
+  versus hashing ([live-eval-report.md](live-eval-report.md)); the missing-ML
+  runtime path is now simulated deterministically in an integration test.
+- **Still not measured comprehensively:** human-judged relevance judgments on a
+  real ingested catalog, held-out Recall@k/precision/MRR/nDCG tuning,
+  catalog-scale latency, and browser E2E/axe checks for the Phase 5–8 UI.
 
-## 4. Retrieval and Ranking Evaluation (Phase 5 contracts implemented; judged metrics in Phase 9)
+## 4. Retrieval and Ranking Evaluation (Phase 5 contracts + Phase 9 fixture)
 
 Phase 5 implements deterministic contract/unit/integration checks: RRF and
-ranking math, component status/renormalization invariants, explanation templates,
-hard-filter correctness, degraded-mode behavior, and search persistence/replay.
-The judged evaluation below is **not yet run** and remains a Phase 9 deliverable;
-no relevance metrics are claimed yet.
+ranking math, component status/renormalization invariants, explanation
+templates, hard-filter correctness, degraded-mode behavior, and search
+persistence/replay. Phase 9 adds an offline golden-query fixture
+(`backend/tests/fixtures/eval/golden_queries.json`, 5 queries / 6 projects)
+under `projectscout/hashing-embedding-v1`, with `test_evaluation.py` checking
+`keyword_mrr=1.000`, `vector_mrr=1.000`, `rrf_mrr=1.000`, `rrf_ndcg@3=1.000`,
+`rrf_recall@3=1.000`, and `rrf_precision@3=0.533`. This is a synthetic
+regression baseline, not a human-judged live-catalog evaluation; the dataset
+and metric design below remain the template for broader evaluation.
 
 ### Dataset construction
 
@@ -221,7 +226,7 @@ Compare at least:
 Weight changes must be justified by held-out evaluation and recorded in the
 methodology notes.
 
-## 5. AI Grounding and Reliability Evaluation (Phases 6–9)
+## 5. AI Grounding and Reliability Evaluation (Phase 6 seam + Phase 9 tests)
 
 - **Schema validity:** percentage of generations passing strict Pydantic
   validation on the first attempt or within the bounded retry limit; release gate
@@ -239,6 +244,15 @@ methodology notes.
   deterministic features still pass end-to-end tests.
 - **Operational metrics:** latency, error rate, and (for hosted providers)
   token usage/cost per request type.
+
+Implemented automated evidence: unit/integration tests use deterministic stub
+providers for valid summaries, disabled `503 AI_DISABLED`, malformed/URL/
+ungrounded-output rejection (`AI_INVALID_OUTPUT`), provider failure mapping,
+stored failed status, and strict schema validation; adversarial
+prompt-injection and URL-injection fixtures are in `test_comparisons_and_ai.py`
+and `test_evaluation.py`. Live Ollama/OpenAI-compatible/Gemini calls and
+rubric-based human faithfulness review were not run here and remain pre-launch
+checks when AI is enabled.
 
 ## 6. Connector Evaluation
 
@@ -259,38 +273,44 @@ Implemented and covered through Phase 4:
 Not yet measured:
 
 - Deduplication precision/recall on a labeled sample of overlapping real
-  records (no live catalog sample exists yet; only exact-key fixtures are
+  records (only exact-key fixtures and the 23-record live catalog benchmark are
   verified).
 - Cross-source or fuzzy duplicate detection (for example the same project on
   GitHub and Hugging Face); currently out of scope and unimplemented.
-- Live source smoke checks are optional and non-gating; none were run on the
-  Phase 4 verification machine. Run manual CLI `fetch`/`search` checks per
-  source in a network-enabled environment before relying on live API behavior.
+- Automated live source smoke checks are non-gating and not run in CI. The
+  local catalog benchmark ingested real records through the connectors, but
+  validate live API schemas manually in a network-enabled environment before
+  relying on them.
 
 ## 7. Frontend and UX Evaluation
 
 - Static gates: lint, strict TypeScript, production build.
-- Unit coverage of search helpers (filter drafts/validation, labels/fallbacks,
-  component ordering/contributions, attribution/link safety) and API-client
-  request/CSRF/session-expiry behavior; browser-level checks cover loading,
-  empty, error, degraded, and ready states.
-- Accessibility checks (keyboard navigation, focus, labels, contrast).
-- Browser verification of live readiness and auth/profile/search journeys
-  through the same-origin proxy. Phase 5 added the `/workspace/search` UI
-  (validation, loading, empty, error, degraded, result-card/breakdown states)
-  verified by lint, strict TypeScript, unit tests, and production build;
-  automated browser QA was not rerun for it.
+- Unit coverage (66 tests / 4 files) of API client transport/CSRF/session
+  expiry, validation, profile draft/completeness, labels, search helper/filter
+  drafts, component ordering/contributions, attribution/link safety, and
+  link-rendering rules.
+- Accessibility checks (keyboard navigation, focus, labels, contrast) were run
+  manually with axe-core on Phase 3 screens; later Phase 5–8 UI additions were
+  not rerun through browser QA in this verification pass.
+- Browser verification of live readiness and auth/profile journeys was done
+  through the same-origin proxy for Phase 3. Phases 5–8 search/project/saved/
+  comparison/roadmap/dashboard screens were verified by lint, strict
+  TypeScript, unit tests, and production build, plus live HTTP/HTML checks for
+  updated landing/workspace copy.
 - UI honesty checks: no dead buttons, no fabricated results, and all derived/AI
   content visibly labelled.
 
 ## 8. Reporting and Release Gates
 
-Before a release that adds AI features or changes search/ranking:
+Before a release that changes search/ranking or enables AI:
 
-- All unit, integration, and contract tests pass.
-- Connector fixture and provenance tests pass.
-- Ranking snapshots and held-out retrieval thresholds agreed in Phase 9 are met.
-- AI regression suite has 100% schema/evidence validity and passes injection
-  checks.
+- All unit, integration, and contract tests pass, including the golden-query
+  regression fixture and connector fixture/provenance tests.
+- Held-out human-judged retrieval thresholds (when available) are met; ranking
+  weight changes are justified against held-out data rather than the synthetic
+  fixture alone.
+- AI regression suite has 100% schema/evidence validity and passes URL/
+  prompt-injection checks against the enabled provider; live-provider smoke and
+  human faithfulness sampling are completed.
 - Evaluation report lists dataset size, configuration, metrics, failures, and
   limitations. Reports never present unmeasured numbers.

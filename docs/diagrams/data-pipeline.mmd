@@ -16,7 +16,7 @@ flowchart TD
     O --> K
 
     H --> C["User selects projects to compare or plan"]
-    C --> A["Deterministic comparison / gap analysis / roadmap input"]
-    A --> L{"AI provider enabled?"}
-    L -->|"Yes"| M["Structured AI output validated by Pydantic; evidence IDs only"]
-    L -->|"No"| Z["503 for AI-only actions; deterministic features remain available"]
+    C --> A["Deterministic comparison / gap analysis / roadmap"]
+    A --> L{"Enabled AI summary request?"}
+    L -->|"Yes, comparison summary enabled"| M["Structured AI output validated by Pydantic; evidence IDs only"]
+    L -->|"No / disabled / reports or roadmaps"| Z["503 AI_DISABLED for summaries; deterministic matrix/planning remain available"]

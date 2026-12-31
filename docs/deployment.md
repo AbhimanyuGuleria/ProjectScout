@@ -1,20 +1,17 @@
 # Deployment Guide
 
-**Status:** Phase 2 provides local Docker Compose assets (including a one-shot
-`migrate` service that runs Alembic and taxonomy seeding), a backend image
-containing the migration environment, a Vercel-ready Next.js frontend, a CI
-skeleton, and database-backed auth configuration. Phase 4 adds connector/worker
-configuration, optional server-side source tokens, connector CLI commands, and
-an active worker loop with connector handlers. Phase 5 adds local
-embedding/retrieval/ranking configuration, the `/workspace/search` UI, search
-rate limits, and `embed` CLI/`embed_project`/`embedding_backfill` worker jobs.
-The slim backend/worker image does **not** install the optional
-SentenceTransformers/torch runtime: the default `sentence_transformers` provider
-degrades honestly to keyword-only search unless that runtime is added, or the
-offline-only `hashing` provider is selected for local development. Production
-hardening, email delivery, observability, and release automation are
-later-phase work (Phase 10). This guide distinguishes what exists now from the
-approved production direction.
+**Status:** All 11 roadmap phases are implemented and documented. Deployment
+assets include local Docker Compose (`db`, one-shot `migrate`, `api`, `worker`),
+non-root `backend/Dockerfile` and `frontend/Dockerfile`, a Vercel-ready Next.js
+frontend, CI checks, server-side SMTP token delivery, Phase 5–6 rate limits/AI
+provider configuration, enrichment/embedding CLI and worker jobs, and the
+Phase 10 production/security checklist. The slim backend/worker image does
+**not** install the optional SentenceTransformers/torch runtime: the default
+`sentence_transformers` provider degrades honestly to keyword-only search
+unless that runtime is added, or the offline-only `hashing` provider is
+selected for local development. Docker runtime execution and live SMTP/LLM/
+source smoke tests remain unverified on this local host; this guide separates
+implemented configuration from those remaining checks.
 
 ## 1. Target Topologies
 
@@ -41,6 +38,7 @@ perspective and the backend origin is not part of browser configuration.
 | `API_PORT` | `8000` | Host port for FastAPI. |
 | `COOKIE_SECURE` | `false` in `.env.example` | Passed to Compose `api`/`migrate`. Local HTTP requires `false`; production must use `true`. |
 | `AUTH_DEV_LOG_TOKENS` | `true` in `.env.example` | Passed to Compose `api`/`migrate`. Local development convenience that logs raw verification/reset tokens; refused when `APP_ENV=production`. |
+| `EMAIL_PROVIDER`, `APP_PUBLIC_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_TLS` | `noop`, `http://localhost:3000`, empty, `587`, empty, empty, `no-reply@projectscout.example`, `true` | Optional server-side SMTP delivery passed to Compose backend services; `AUTH_DEV_LOG_TOKENS=true` takes precedence locally. Never commit real SMTP credentials. |
 | `GITHUB_TOKEN` | empty in `.env.example` | Optional server-side GitHub bearer token passed to Compose backend services; leave empty for anonymous requests. Never commit a real value. |
 | `HUGGINGFACE_TOKEN` | empty in `.env.example` | Optional server-side Hugging Face bearer token passed to Compose backend services; leave empty for anonymous requests. Never commit a real value. |
 | `EMBEDDING_PROVIDER` | `sentence_transformers` | Phase 5 embedding backend passed to Compose backend services: local `sentence_transformers` (needs optional ML runtime) or deterministic offline `hashing` (local only; refused when `APP_ENV=production`). |
@@ -48,6 +46,9 @@ perspective and the backend origin is not part of browser configuration.
 | `SEARCH_VECTOR_CANDIDATES`, `SEARCH_KEYWORD_CANDIDATES`, `SEARCH_CANDIDATE_POOL_LIMIT`, `SEARCH_RRF_K` | `30`, `30`, `50`, `60` | Hybrid retrieval candidate limits and RRF constant. |
 | `SEARCH_RATE_LIMIT_REQUESTS`, `SEARCH_RATE_LIMIT_WINDOW_SECONDS` | `30`, `60` | Per-user search rate-limit budget (fixed window stored in PostgreSQL). |
 | `RANKING_FRESHNESS_HORIZON_DAYS`, `RANKING_WEIGHTS` | `730`, empty | Source recency horizon and optional partial JSON override of the ten ranking weights (merged weights must sum to 1.0). |
+| `PROJECT_VIEW_RATE_LIMIT_REQUESTS`, `PROJECT_VIEW_RATE_LIMIT_WINDOW_SECONDS`, `COMPARISON_RATE_LIMIT_REQUESTS`, `COMPARISON_RATE_LIMIT_WINDOW_SECONDS`, `SUMMARY_RATE_LIMIT_REQUESTS`, `SUMMARY_RATE_LIMIT_WINDOW_SECONDS` | `120`/`60`, `30`/`60`, `10`/`3600` | Phase 6 per-user view/comparison/summary rate limits passed to Compose backend services. |
+| `AI_PROVIDER`, `AI_TIMEOUT_SECONDS`, `AI_MAX_RETRIES`, `AI_MAX_OUTPUT_TOKENS`, `AI_MAX_CONTEXT_CHARS` | `disabled`, `30`, `1`, `1200`, `12000` | Optional grounded comparison-summary provider (`disabled`, `ollama`, `openai_compatible`, `gemini`) and bounded request caps. Disabled returns `503 AI_DISABLED`. |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, `OPENAI_API_KEY`, `GEMINI_MODEL`, `GEMINI_API_KEY` | `http://localhost:11434`, `llama3.2`, `https://api.openai.com/v1`, empty, empty, `gemini-2.0-flash`, empty | Server-side provider endpoint/model/key overrides; leave hosted keys empty unless opting in. |
 
 ### Backend environment (`.env` in `backend/` or platform env)
 
@@ -63,9 +64,17 @@ perspective and the backend origin is not part of browser configuration.
 | `SESSION_ABSOLUTE_TTL_SECONDS` | `2592000` (30 days) | omitted | Hard session lifetime cap; min 60. |
 | `EMAIL_VERIFICATION_TTL_SECONDS` | `86400` (24 hours) | omitted | Verification token lifetime; min 60. |
 | `PASSWORD_RESET_TTL_SECONDS` | `3600` (1 hour) | omitted | Password-reset token lifetime; min 60. |
-| `AUTH_DEV_LOG_TOKENS` | `false` | `true` (local dev) | Logs raw verification/reset tokens via structured `auth.dev_token_issued` events. Refused when `APP_ENV=production`. No email provider exists yet. |
+| `AUTH_DEV_LOG_TOKENS` | `false` | `true` (local dev) | Logs raw verification/reset tokens via structured `auth.dev_token_issued` events. Takes precedence over `EMAIL_PROVIDER` and is refused when `APP_ENV=production`; configure SMTP instead for production delivery. |
+| `EMAIL_PROVIDER` | `noop` | `noop` | `smtp` selects `SmtpTokenDelivery` (requires `SMTP_HOST`); `noop` discards tokens. Ignored while `AUTH_DEV_LOG_TOKENS=true`. |
+| `APP_PUBLIC_URL` | `http://localhost:3000` | `http://localhost:3000` | Public frontend origin used to build verification/reset links in emails. |
+| `SMTP_HOST` | unset | empty | SMTP host; required when `EMAIL_PROVIDER=smtp`. |
+| `SMTP_PORT` | `587` | `587` | SMTP port. |
+| `SMTP_USERNAME` | unset | empty | Optional SMTP auth username. |
+| `SMTP_PASSWORD` | unset | empty | Optional SMTP auth password (secret; never commit or log). |
+| `SMTP_FROM_EMAIL` | `no-reply@projectscout.example` | `no-reply@projectscout.example` | From address on auth emails. |
+| `SMTP_USE_TLS` | `true` | `true` | Use STARTTLS (recommended). |
 | `TRUSTED_PROXY_HOPS` | `0` | `0` | Number of trusted reverse proxies (`0..5`) whose `X-Forwarded-For` entry may supply the client IP for rate limiting. `0` uses the TCP peer and ignores `X-Forwarded-For`. |
-| `RATE_LIMIT_ENABLED` | `true` | `true` | Master switch for auth and search rate limits; leave true in production. |
+| `RATE_LIMIT_ENABLED` | `true` | `true` | Master switch for auth and per-user search/view/comparison/summary rate limits; leave true in production. |
 | `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `900` | omitted | Fixed window length (seconds) for auth rate limits. |
 | `LOGIN_RATE_LIMIT_ACCOUNT` | `10` | omitted | Per-account login attempts per window. |
 | `LOGIN_RATE_LIMIT_IP` | `60` | omitted | Per-IP login attempts per window. |
@@ -107,31 +116,42 @@ perspective and the backend origin is not part of browser configuration.
 | `SEARCH_RATE_LIMIT_WINDOW_SECONDS` | `60` | `60` | Per-user search fixed window in seconds (minimum 1). |
 | `RANKING_FRESHNESS_HORIZON_DAYS` | `730` | `730` | Source recency horizon (`1..3650` days). |
 | `RANKING_WEIGHTS` | defaults | empty | Optional JSON object overriding a subset of the ten component weights; merged weights must sum to 1.0. |
+| `PROJECT_VIEW_RATE_LIMIT_REQUESTS` / `PROJECT_VIEW_RATE_LIMIT_WINDOW_SECONDS` | `120` / `60` | same | Per-user project view tracking limit. |
+| `COMPARISON_RATE_LIMIT_REQUESTS` / `COMPARISON_RATE_LIMIT_WINDOW_SECONDS` | `30` / `60` | same | Per-user comparison creation limit. |
+| `SUMMARY_RATE_LIMIT_REQUESTS` / `SUMMARY_RATE_LIMIT_WINDOW_SECONDS` | `10` / `3600` | same | Per-user AI comparison summary limit (applied after provider-enabled check). |
+| `AI_PROVIDER` | `disabled` | `disabled` | `disabled`, `ollama`, `openai_compatible`, or `gemini`; only comparison summaries use the AI seam. |
+| `AI_TIMEOUT_SECONDS`, `AI_MAX_RETRIES`, `AI_MAX_OUTPUT_TOKENS`, `AI_MAX_CONTEXT_CHARS` | `30`, `1`, `1200`, `12000` | same | Bounded provider timeout/retry/output/context settings. |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | local defaults | same | Local Ollama endpoint/model when `AI_PROVIDER=ollama`. |
+| `OPENAI_BASE_URL`, `OPENAI_MODEL`, `OPENAI_API_KEY` | OpenAI URL, empty, empty | same | OpenAI-compatible endpoint/model/key; key is server-side secret only. |
+| `GEMINI_MODEL`, `GEMINI_API_KEY` | `gemini-2.0-flash`, empty | same | Gemini model/key; key is server-side secret only. |
 
 `backend/.env.example` includes the local-only `COOKIE_SECURE=false` and
 `AUTH_DEV_LOG_TOKENS=true` values so pages served over plain HTTP on
 `localhost` can complete auth flows during development. If you have an older
-local `backend/.env`, merge the Phase 4 connector/worker and Phase 5
-embedding/retrieval/ranking variables from the example before running connector
-or embedding CLI/worker commands locally.
+local `backend/.env`, merge the Phase 4–6 connector/worker, embedding/search/
+ranking, SMTP, rate-limit, and AI provider variables from the example before
+running CLI/worker/API locally.
 
-Phase 5 ML runtime caveat: the default `EMBEDDING_PROVIDER=sentence_transformers`
+ML runtime caveat: the default `EMBEDDING_PROVIDER=sentence_transformers`
 imports `sentence-transformers`, `torch`, and `numpy` lazily. They are optional
 dependencies and are **not** installed in the slim image or default `uv sync`.
-Without them, `POST /search` still works honestly in keyword-only mode
+Without them, `POST /search` works honestly in keyword-only mode
 (`retrieval.mode="keyword_only"`, `degraded_reason="EMBEDDING_UNAVAILABLE"`,
 `embedding_model=null`) and embedding jobs fail with
 `EMBEDDING_UNAVAILABLE`/`EMBEDDING_DEPENDENCY_MISSING`. For a deterministic
 offline/local demo set `EMBEDDING_PROVIDER=hashing` (never allowed when
 `APP_ENV=production`); for real semantic search install the ML runtime in the
 backend/worker image and allow outbound access to Hugging Face Hub for the
-initial model download (or pre-seed the model cache). Real BGE inference has
-not been verified in the current local environment.
+initial model download (or pre-seed the model cache). The local verification
+venv has that runtime and a real CPU BGE benchmark is recorded in
+[live-eval-report.md](live-eval-report.md); the slim container image still
+requires adding the runtime explicitly.
 
-Source tokens and future AI provider keys must stay in server environment/secret
-stores; `.env.example` files contain only empty placeholders and local defaults.
-Compose passes optional `GITHUB_TOKEN`/`HUGGINGFACE_TOKEN` from root `.env` to
-all backend services. AI provider settings are not implemented yet.
+Source tokens, hosted AI keys, and SMTP credentials must stay in server
+environment/secret stores; `.env.example` files contain only empty placeholders
+and local defaults. Compose passes optional `GITHUB_TOKEN`/`HUGGINGFACE_TOKEN`,
+SMTP settings, Phase 5–6 rate limits, and AI provider settings from root `.env`
+to all backend services.
 
 ### Frontend environment (`frontend/.env.local` or Vercel env)
 
@@ -187,6 +207,9 @@ docker compose logs -f worker
 # Optional: enqueue a connector job from inside the running API/worker image
 docker compose exec worker python -m app.cli enqueue github_fetch --payload '{"owner":"huggingface","repo":"transformers"}' --idempotency-key demo-github-fetch
 
+# Optional: deterministic rule-based enrichment for stored projects
+docker compose exec worker python -m app.cli enrich --limit 100
+
 # Optional Phase 5: backfill embeddings for stored projects (needs a working
 # embedding runtime; hashing is local-only). Prints a JSON summary.
 docker compose exec worker python -m app.cli embed --limit 100
@@ -208,11 +231,12 @@ Compose behavior:
   `AUTH_DEV_LOG_TOKENS=true`: verification/reset tokens are printed to the API
   container logs as `auth.dev_token_issued` events and are not emailed.
 - `worker` shares the backend image, waits for `db` and `migrate`, and runs the
-  Phase 4/5 job loop: it claims queued connector and embedding jobs
+  job loop: it claims queued connector, enrichment, and embedding jobs
   (`FOR UPDATE SKIP LOCKED`), leases/retries them, runs registered handlers
-  (including `embed_project` and `embedding_backfill`), and logs
-  database/pgvector heartbeats while idle. It inherits the optional source token
-  and Phase 5 embedding/retrieval/ranking variables from root `.env`.
+  (including `enrich_project`, `enrichment_backfill`, `embed_project`, and
+  `embedding_backfill`), and logs database/pgvector heartbeats while idle. It
+  inherits the optional source token, SMTP, AI, and Phase 5–6 rate-limit/
+  embedding/retrieval/ranking variables from root `.env`.
 - The backend image stays slim: SentenceTransformers/`torch` are not installed,
   so the default embedding provider is unavailable until you add the optional ML
   runtime to the image or set `EMBEDDING_PROVIDER=hashing` for local offline
@@ -280,16 +304,18 @@ or `python -m app.cli enqueue github_fetch --payload "{\"owner\":\"...\",\"repo\
 followed by `python -m app.worker` in another terminal. Connector CLI/worker
 commands use the same `DATABASE_URL` and update the catalog in that database.
 
-For Phase 5 locally without Docker, the local backend venv also lacks
-`sentence-transformers`/`torch` unless you install them separately. The default
-configuration therefore serves keyword-only search and embedding jobs fail
-honestly with `EMBEDDING_UNAVAILABLE`; set `EMBEDDING_PROVIDER=hashing` for a
-deterministic offline embedding/search demo (local-only, refused in production).
-After ingesting projects, backfill vectors with `python -m app.cli embed`
-(optionally `--project <uuid>` or `--limit N --force`) or enqueue
-`embedding_backfill`, then start the API/worker as above. No Phase 5 schema
-migration is required because `project_embeddings`, `search_queries`, and
-`search_results` already exist in `0001_initial_schema`.
+For semantic search locally without Docker, install the optional ML runtime
+(`sentence-transformers`, `torch`, `numpy`) into the backend venv or set
+`EMBEDDING_PROVIDER=hashing` for a deterministic offline embedding/search demo
+(local-only, refused in production). Without either, the default configuration
+serves keyword-only search and embedding jobs fail honestly with
+`EMBEDDING_UNAVAILABLE`. The local verification venv has the runtime and a real
+CPU BGE benchmark is recorded in [live-eval-report.md](live-eval-report.md).
+After ingesting projects, run `python -m app.cli enrich --limit 100` and
+backfill vectors with `python -m app.cli embed` (optionally `--project <uuid>`
+or `--limit N --force`) or enqueue the matching backfill jobs, then start the
+API/worker as above. No additional schema migration is required because all
+tables already exist in `0001_initial_schema`.
 
 To inspect migration state or verify model/migration parity:
 
@@ -298,7 +324,7 @@ To inspect migration state or verify model/migration parity:
 .\.venv\Scripts\alembic.exe check
 ```
 
-## 5. Production Direction (Phase 10 hardens and automates this)
+## 5. Production Direction (with Phase 10 Assets)
 
 ### Frontend on Vercel
 
@@ -319,8 +345,8 @@ To inspect migration state or verify model/migration parity:
   (terminate TLS at the platform or reverse proxy and forward headers as
   appropriate).
 - Worker command: `python -m app.worker` (claims/leases/retries jobs, runs the
-  six connector handlers plus `embed_project`/`embedding_backfill`, and
-  heartbeats while idle).
+  six connector handlers plus `enrich_project`/`enrichment_backfill`/
+  `embed_project`/`embedding_backfill`, and heartbeats while idle).
 - Do not mount source or enable `--reload` in production.
 - Configure liveness probe `/health` and readiness probe `/ready`; readiness
   must fail if PostgreSQL/pgvector is unavailable.
@@ -357,10 +383,11 @@ To inspect migration state or verify model/migration parity:
    succeed. `seed-taxonomy` is idempotent and preserves taxonomy UUIDs, so it is
    safe to run on every release.
 4. Verify with `/ready`, `python -m app.cli check-db`, and a smoke check of
-   `/api/v1/taxonomies`. Phase 5 adds no migration (its tables/indexes already
-   exist from `0001_initial_schema`); run `python -m app.cli embed` or enqueue
-   `embedding_backfill` after deploying when the ML runtime is available, then
-   smoke-check `POST /api/v1/search` with an authenticated session.
+   `/api/v1/taxonomies`. No later phase adds a migration (all tables/indexes
+   already exist from `0001_initial_schema`); run enrichment/embedding backfills
+   after deploying when needed and allowed, then smoke-check authenticated
+   search, project detail, comparison/summary, report/roadmap, dashboard, and
+   job polling flows.
 
 ### Managed PostgreSQL with pgvector
 
@@ -388,20 +415,26 @@ To inspect migration state or verify model/migration parity:
 - Configure `TRUSTED_PROXY_HOPS` to match the number of trusted proxies in
   front of the API; keep `0` if clients connect directly, otherwise per-IP rate
   limits can be bypassed or collapsed into one bucket.
-- No email delivery adapter exists yet: verification and password-reset tokens
-  have no delivery path in production. Add an email provider adapter before
-  relying on those flows for end users; do not enable `AUTH_DEV_LOG_TOKENS` in
-  production.
+- Configure `EMAIL_PROVIDER=smtp`, `SMTP_HOST`/credentials, `SMTP_FROM_EMAIL`,
+  `APP_PUBLIC_URL`, and `SMTP_USE_TLS` in production (with
+  `AUTH_DEV_LOG_TOKENS=false`). `SmtpTokenDelivery` is implemented and
+  unit-tested with mocked transports; send a real verification/reset email smoke
+  test before relying on these flows. With `EMAIL_PROVIDER=noop`, tokens are
+  discarded.
 - Optional `GITHUB_TOKEN`/`HUGGINGFACE_TOKEN` credentials are server-only and
   optional; use least-privilege tokens and reserve scopes for future write
   features. Manual token validation/rotation automation is not implemented.
-- Phase 5: `EMBEDDING_PROVIDER=hashing` is refused when `APP_ENV=production`;
-  keep the default local `sentence_transformers` provider there with a
-  compatible ML runtime. Ranking weights/freshness horizon are operator
-  configuration; invalid weight JSON (unknown keys, values outside 0–1, or a
-  merged sum other than 1.0) fails startup validation. Search is authenticated,
-  CSRF/origin-protected on `POST`, owner-scoped on `GET /search/{query_id}`, and
-  rate-limited per user.
+- `EMBEDDING_PROVIDER=hashing` is refused when `APP_ENV=production`; keep the
+  default local `sentence_transformers` provider there with a compatible ML
+  runtime. Ranking weights/freshness horizon are operator configuration; invalid
+  weight JSON (unknown keys, values outside 0–1, or a merged sum other than 1.0)
+  fails startup validation. Search is authenticated, CSRF/origin-protected on
+  `POST`, owner-scoped on `GET /search/{query_id}`, and rate-limited per user.
+- Keep `AI_PROVIDER=disabled` unless a provider is approved. When enabling
+  Ollama/OpenAI-compatible/Gemini, store keys in a secret manager, verify the
+  outbound endpoint allowlist/network policy, and run live grounded-summary
+  smoke/injection checks. Only comparison summaries use the AI seam; invalid
+  output or failed calls never replace the deterministic matrix.
 - Rotate database and provider credentials on a schedule and after suspected
   exposure.
 
@@ -410,15 +443,16 @@ To inspect migration state or verify model/migration parity:
 - Collect stdout JSON logs (request ID, status, duration, auth events with user
   IDs/reason codes, worker events). Never ship raw verification/reset tokens
   from production; production configuration prevents the dev logger.
-- Track readiness failures, 5xx rate, 429 rate (including per-user search
-  limits), search latency, worker backlog, embedding failures
-  (`worker.job_failed` with `EMBEDDING_*` codes), and
+- Track readiness failures, 5xx rate, 429 rate (including per-user
+  search/view/comparison/summary limits), search latency, worker backlog,
+  enrichment/embedding failures (`worker.job_failed` with `EMBEDDING_*` codes),
+  AI provider failure/timeout codes, and
   `worker.job_failed`/`worker.job_retry_scheduled`/`worker.job_lease_lost`
   events.
-- Phase 4 added job lifecycle logging; Phase 5 adds search/embedding services
-  and logs query-embedding degradation warnings without query text; Phase 9
-  adds evaluation reporting; Phase 10 adds dashboards/alerts, backup restore
-  tests, retention jobs, and deployment automation.
+- Implemented logs cover request metadata, auth events, worker lifecycle, and
+  search degradation warnings without query text. Dashboards/alerts, backup
+  restore drills, retention jobs, and deployment automation remain operator/
+  future work rather than shipped application code.
 
 ## 6. CI/CD Skeleton
 
@@ -429,60 +463,71 @@ To inspect migration state or verify model/migration parity:
    `pgvector/pgvector:pg16` service container with `TEST_DATABASE_URL` set.
    Integration tests exercise migrations, schema constraints, auth, CSRF, rate
    limits, profiles, taxonomy seeding, connectors, job worker behavior,
-   embeddings backfill, hybrid search/filters/ownership/replay, embedding jobs,
-   and the CLI; connector tests use offline fixtures/mocked transports and
-   embedding tests use the deterministic hashing provider with no live network
-   calls. The test suite creates and drops temporary databases for migration
-   round-trip tests, so the CI database user needs `CREATEDB` (the
-   `pgvector/pgvector` service superuser has it).
+   enrichment/embedding backfill and jobs, hybrid search, Phase 6 project/saved/
+   comparison/AI-summary flows, Phase 7 reports/roadmaps, Phase 8 dashboard/job
+   ownership, and the CLI; connector tests use offline fixtures/mocked
+   transports, SMTP is mocked, AI uses stub providers, and embedding tests use
+   the deterministic hashing provider with no live network calls. The test suite
+   creates and drops temporary databases for migration round-trip tests, so the
+   CI database user needs `CREATEDB` (the `pgvector/pgvector` service superuser
+   has it).
 2. **Frontend:** Node 22, `npm ci`, ESLint, `npm run typecheck`
-   (`next typegen && tsc --noEmit`), Vitest unit tests (`npm run test`,
-   including search helper/API-client tests), and the production build.
+   (`next typegen && tsc --noEmit`), Vitest unit tests (`npm run test`, 66
+   tests), and the production build.
 3. **Compose config:** `docker compose config --quiet`.
 
-Deployment jobs and Docker image builds are intentionally not configured yet.
+Deployment jobs and Docker image builds are not configured in CI; validate
+`docker compose build`/`up` and both Dockerfiles on a Docker-capable host.
 
-## 7. Current Deployment Limitations (Phase 5)
+## 7. Current Deployment Limitations (Phases 1–11)
 
 - Docker CLI/daemon is absent on the verification machine, so Compose runtime
-  behavior — image pulls, the `migrate` service, container health checks,
-  named-volume initialization, and worker connector/embedding jobs in
-  containers — has **not** been executed locally. The Compose file parses as
-  valid YAML and CI validates its configuration; run
-  `docker compose up --build` on a Docker-capable host before relying on it.
-- Local verification used `pgserver`/local PostgreSQL 16 with pgvector 0.6.2
-  and the integration suite instead of the Compose image; results are recorded
-  in [progress.md](progress.md). A local worker-loop smoke on a temporary
-  database verified startup/heartbeat/shutdown with no queued jobs, not live
-  source or embedding calls.
-- No live GitHub, arXiv, or Hugging Face source smoke tests were run; source
-  behavior is verified only through committed offline fixtures and mocked HTTP
-  transports. Validate live APIs manually in a network-enabled environment
-  before relying on them.
-- `sentence-transformers`, `torch`, and `numpy` are not installed in the local
-  verification environment or the slim backend/worker image. Real
-  `BAAI/bge-small-en-v1.5` model download/inference, embedding quality, and
-  latency are **unverified**; integration/unit tests use the deterministic
-  hashing provider, and the default provider's failure path degrades honestly
-  to keyword-only search. Install the optional ML runtime and run a backfill on
-  a capable host before relying on semantic retrieval.
-- Connector CLI/worker commands and the embedding CLI remain operational
-  backend tools; there are no public HTTP endpoints or frontend screens for
-  connector search/ingest, and no `GET /jobs/{id}` polling API yet.
-- No email delivery provider is integrated; in production, email verification
-  and password reset tokens are currently discarded by `NoopTokenDelivery`.
-- The frontend is a Next.js build that calls the backend through server-side
+  behavior — image pulls/builds, the `migrate` service, container health checks,
+  named-volume initialization, `frontend/Dockerfile`, and worker jobs in
+  containers — has **not** been executed locally. The Compose file is YAML/
+  config-validated in CI; run `docker compose up --build` and build both images
+  on a Docker-capable host before relying on them.
+- Local verification used PostgreSQL 16 + pgvector 0.6.2 and the integration
+  suite instead of the Compose image; results are recorded in
+  [progress.md](progress.md). The local worker-loop smoke verified startup/
+  heartbeat/shutdown with no queued jobs, not live source calls.
+- Automated source verification uses committed offline fixtures and mocked HTTP
+  transports; a 23-record local catalog benchmark ingested real records, but
+  live API schema checks are not part of CI. Validate live source behavior in a
+  network-enabled environment before relying on it.
+- The local backend venv has `sentence-transformers`/`torch` and a real CPU
+  benchmark of cached `BAAI/bge-small-en-v1.5` is recorded in
+  [live-eval-report.md](live-eval-report.md). The slim backend/worker image does
+  not include that runtime by default; without adding it, semantic search
+  degrades honestly to keyword-only and embedding jobs fail with
+  `EMBEDDING_UNAVAILABLE`. Automated tests use the deterministic hashing
+  provider and explicitly simulate the missing-runtime path.
+- Connector fetch/search/ingest, enrichment, and embedding backfills remain
+  CLI/worker operational tools; there are no public HTTP endpoints or frontend
+  screens for triggering connector ingestion or enqueueing jobs. Authenticated
+  owner-scoped `GET /api/v1/jobs/{job_id}` polling exists (Phase 8); CLI-created
+  jobs without an owner are not visible to it.
+- SMTP token delivery is implemented and unit-tested with mocked transports;
+  live delivery through a real mail provider was not exercised. Without
+  `EMAIL_PROVIDER=smtp` configured (and outside dev-log mode), tokens are
+  discarded by `NoopTokenDelivery`.
+- AI comparison summaries use a server-side provider seam (`AI_PROVIDER=disabled`
+  by default returning `503 AI_DISABLED`); live Ollama/OpenAI-compatible/Gemini
+  calls were not exercised in verification. Reports/roadmaps are deterministic
+  and do not call AI even when `include_ai_narrative=true` (it reports
+  `ai_status="unavailable"`).
+- The frontend is a Next.js 16 build that calls the backend through server-side
   rewrites. `BACKEND_URL` is compiled at build time, so changing it requires a
   rebuild; auth cookies are first-party on the frontend origin through the
-  proxy. Phase 5 adds `/workspace/search` and updated workspace/landing copy;
-  browser QA (Chrome + axe) was run for the Phase 3 screens but was **not**
-  rerun for the new search page (verified by lint, strict TypeScript, unit
-  tests, and production build).
-- Project detail pages, saved projects, comparisons, AI providers/summaries/gap
-  analysis/roadmaps, an in-repo browser E2E suite, retention cleanup
-  (including old search queries/results), cross-source/fuzzy deduplication,
-  streaming response-size limits, and production security headers (CSP, HSTS,
-  frame restrictions) do not exist yet.
+  proxy. All 11 phase UI routes are built (16/16 routes); browser QA (Chrome +
+  axe) was run for Phase 3 screens but was **not** rerun for Phase 5–8 screens
+  (verified by lint, strict TypeScript, unit tests, production build, and live
+  HTTP/HTML smoke checks).
+- Remaining gaps: in-repo browser E2E suite, retention cleanup (including old
+  searches/results/counters/cache/jobs), cross-source/fuzzy deduplication,
+  streaming response-size limits, production security headers (CSP, HSTS,
+  frame restrictions) at the hosting/edge layer, and human-judged retrieval
+  evaluation over a real ingested catalog.
 
 ## Phase 10 Production Deployment & Security Checklist
 
@@ -505,13 +550,16 @@ Deployment jobs and Docker image builds are intentionally not configured yet.
   - `CORS_ORIGINS=["https://your-frontend.example"]`
   - `TRUSTED_PROXY_HOPS` matched to your actual reverse-proxy depth (`0`–`5`)
 - **Secrets management:** Supply `DATABASE_URL`, optional `GITHUB_TOKEN`,
-  `HUGGINGFACE_TOKEN`, `OPENAI_API_KEY`, and `GEMINI_API_KEY` only through your
-  host's secret manager. Keep `AI_PROVIDER=disabled` until an email/LLM rollout
-  is approved.
+  `HUGGINGFACE_TOKEN`, `SMTP_PASSWORD`, `OPENAI_API_KEY`, and `GEMINI_API_KEY`
+  only through your host's secret manager. Keep `AI_PROVIDER=disabled` until an
+  LLM rollout is approved, and configure `EMAIL_PROVIDER=smtp` with
+  `APP_PUBLIC_URL`/`SMTP_*` for live auth emails.
 - **Observability:** Monitor `/api/v1/health` (liveness), `/api/v1/ready`
   (PostgreSQL + pgvector readiness), `X-Request-ID` correlation headers, and
   structured JSON logs from API and worker processes.
-- **Pre-launch gaps remaining:** Wire a transactional email adapter (replacing
-  `NoopTokenDelivery`), execute `docker compose up --build` in a Docker-capable
-  host/CI runner, install the optional ML runtime if semantic search is enabled,
-  and run live connector smoke tests + human-judged retrieval evaluation.
+- **Pre-launch gaps remaining:** Execute `docker compose up --build` and build
+  both Dockerfiles on a Docker-capable host/CI runner; install the optional ML
+  runtime in the API/worker image if semantic search is enabled; smoke-test live
+  SMTP delivery, hosted AI providers (if enabled), and live connectors; run
+  human-judged retrieval evaluation; configure edge security headers; and add
+  retention cleanup.
