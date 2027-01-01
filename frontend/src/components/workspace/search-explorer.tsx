@@ -568,9 +568,29 @@ export function SearchExplorer() {
               >
                 {response.results.length === 0
                   ? "No matching projects"
-                  : `${response.results.length} ${
-                      response.results.length === 1 ? "project matches" : "projects match"
-                    } your search`}
+                  : response.has_exact_projects === false
+                    ? `No exact projects found · ${response.results.length} related ${
+                        response.results.length === 1 ? "resource" : "resources"
+                      }`
+                    : (() => {
+                        const projectCount = response.results.filter(
+                          (item) => item.result_kind !== "related",
+                        ).length;
+                        const relatedCount =
+                          response.results.length - projectCount;
+                        if (relatedCount === 0) {
+                          return `${projectCount} ${
+                            projectCount === 1
+                              ? "project matches"
+                              : "projects match"
+                          } your search`;
+                        }
+                        return `${projectCount} ${
+                          projectCount === 1 ? "project" : "projects"
+                        } + ${relatedCount} related ${
+                          relatedCount === 1 ? "resource" : "resources"
+                        }`;
+                      })()}
               </h2>
               <p className="mt-1.5 text-xs leading-5 text-slate-500">
                 Results for &ldquo;{searchedLabel || response.query}&rdquo; ·{" "}
@@ -607,6 +627,28 @@ export function SearchExplorer() {
             </div>
           </div>
 
+          {response.results.length > 0 &&
+          response.has_exact_projects === false ? (
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-2xl border border-ember-300/25 bg-ember-300/[0.07] p-4"
+            >
+              <AlertCircle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-ember-300"
+              />
+              <div>
+                <p className="text-sm font-semibold text-ember-100">
+                  No buildable projects available for this search yet
+                </p>
+                <p className="mt-1 text-xs leading-5 text-ember-100/85">
+                  {response.fallback_notice ??
+                    "Here are some related research papers, models, and learning resources you can build a project from."}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
           {response.results.length === 0 ? (
             <div className="glass-panel rounded-3xl p-6">
               <EmptyPanel
@@ -641,13 +683,64 @@ export function SearchExplorer() {
               />
             </div>
           ) : (
-            <ol aria-label="Matching projects" className="space-y-5">
-              {response.results.map((result) => (
-                <li key={result.id}>
-                  <SearchResultCard result={result} />
-                </li>
-              ))}
-            </ol>
+            (() => {
+              const projectResults = response.results.filter(
+                (item) => item.result_kind !== "related",
+              );
+              const relatedResults = response.results.filter(
+                (item) => item.result_kind === "related",
+              );
+              return (
+                <div className="space-y-7">
+                  {projectResults.length > 0 ? (
+                    <div className="space-y-4">
+                      {relatedResults.length > 0 ? (
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <h3 className="text-xs font-semibold tracking-wide text-signal-300 uppercase">
+                            Buildable projects ({projectResults.length})
+                          </h3>
+                        </div>
+                      ) : null}
+                      <ol aria-label="Buildable projects" className="space-y-5">
+                        {projectResults.map((result) => (
+                          <li key={result.id}>
+                            <SearchResultCard result={result} />
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  ) : null}
+
+                  {relatedResults.length > 0 ? (
+                    <div className="space-y-4">
+                      {projectResults.length > 0 ? (
+                        <div className="border-t border-white/[0.08] pt-6 px-1">
+                          <h3 className="text-xs font-semibold tracking-wide text-ember-300 uppercase">
+                            Related research papers &amp; resources (
+                            {relatedResults.length})
+                          </h3>
+                          <p className="mt-1 text-xs leading-5 text-slate-400">
+                            Not standalone runnable projects, but useful
+                            inspiration, models, or references you can turn into
+                            one.
+                          </p>
+                        </div>
+                      ) : null}
+                      <ol
+                        aria-label="Related research papers and resources"
+                        className="space-y-5"
+                      >
+                        {relatedResults.map((result) => (
+                          <li key={result.id}>
+                            <SearchResultCard result={result} />
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()
           )}
         </section>
       ) : (

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from app.models.enums import SourceName
-from app.services.search import balance_results_by_source
+from app.services.search import balance_results_by_source, classify_bundle_result
 
 
 def _entry(source: SourceName, score: float, rrf: float = 0.01):
@@ -58,3 +58,67 @@ def test_balance_returns_all_entries_when_under_limit() -> None:
         _entry(SourceName.ARXIV, 0.7),
     ]
     assert balance_results_by_source(entries, limit=10) == entries
+
+
+def test_classify_bundle_result_distinguishes_projects_papers_and_collections() -> None:
+    def _bundle(title: str, summary: str, sources: list[tuple[SourceName, dict]]):
+        return SimpleNamespace(
+            project=SimpleNamespace(
+                title=title,
+                summary=summary,
+                description=None,
+                stars_count=120,
+            ),
+            sources=[
+                SimpleNamespace(source=src, attribution=attr)
+                for src, attr in sources
+            ],
+        )
+
+    assert classify_bundle_result(
+        _bundle(
+            "roboflow/supervision",
+            "We write your reusable computer vision tools.",
+            [(SourceName.GITHUB, {"owner_login": "roboflow", "topics": []})],
+        )
+    ) == ("project", None)
+
+    assert classify_bundle_result(
+        _bundle(
+            "Aryan-Chharia/Computer-Vision-Projects",
+            "Check out my Computer Vision Repository for projects.",
+            [(SourceName.GITHUB, {"owner_login": "Aryan-Chharia", "topics": []})],
+        )
+    ) == ("related", "Project collection")
+
+    assert classify_bundle_result(
+        _bundle(
+            "susanli2016/Machine-Learning-with-Python",
+            "Python code for common Machine Learning Algorithms",
+            [(SourceName.GITHUB, {"owner_login": "susanli2016", "topics": []})],
+        )
+    ) == ("related", "Learning resource")
+
+    assert classify_bundle_result(
+        _bundle(
+            "Some Paper Title",
+            "Abstract of a machine learning research paper.",
+            [(SourceName.ARXIV, {})],
+        )
+    ) == ("related", "Research paper")
+
+    assert classify_bundle_result(
+        _bundle(
+            "org/model-v1",
+            "Pretrained language model weights.",
+            [(SourceName.HUGGINGFACE, {})],
+        )
+    ) == ("related", "Model or dataset")
+
+    assert classify_bundle_result(
+        _bundle(
+            "user/user",
+            "Proficient in Python and ML.",
+            [(SourceName.GITHUB, {"owner_login": "user", "topics": []})],
+        )
+    ) == ("excluded", None)

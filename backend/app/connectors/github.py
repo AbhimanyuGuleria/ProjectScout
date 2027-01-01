@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from app.connectors.base import (
@@ -66,6 +66,34 @@ _NON_PROJECT_TOPICS = frozenset(
     }
 )
 
+_COLLECTION_NAME_RE = re.compile(
+    r"(^|[-_./\s])(mini[-_\s]?projects?|projects|examples?|exercises?|solutions?|collections?)($)",
+    re.I,
+)
+
+_COLLECTION_TEXT_RE = re.compile(
+    r"\b("
+    r"repository\s+(?:for|of)\s+projects?|"
+    r"consists?\s+of\s+all\s+my\s+[\w\s]*projects?|"
+    r"some\s+[\w\s]+\s+projects?\s+written|"
+    r"collection\s+of\s+[\w\s]*projects?|"
+    r"all\s+my\s+[\w\s]*projects?|"
+    r"case\s+studies\s+and\s+projects"
+    r")\b",
+    re.I,
+)
+
+_BOOK_PUBLISHER_OWNERS = frozenset(
+    {
+        "packtpublishing",
+        "oreillymedia",
+        "manning-publications",
+        "apress",
+        "wiley",
+        "devtown-india",
+    }
+)
+
 _NON_PROJECT_NAME_RE = re.compile(
     r"(^|[-_./\s])("
     r"awesome|roadmap|roadmaps|learning[-_\s]?path|self[-_\s]?study|study[-_\s]?guide|"
@@ -74,13 +102,15 @@ _NON_PROJECT_NAME_RE = re.compile(
     r"homework|assignments?|100[-_\s]?days[-_\s]?of|free[-_\s]?programming[-_\s]?books|"
     r"mini[-_\s]?projects?|portfolio|tutorials?|pgp[-_\s]?aiml|bootcamp|"
     r"resources?|course|courses|coursera|specialization|notes|book|edition|"
-    r"exercises?|solutions?|notebooks?|examples?|in[-_\s]?action|handson|hands[-_\s]?on"
+    r"exercises?|solutions?|notebooks?|examples?|in[-_\s]?action|handson|hands[-_\s]?on|"
+    r"basics|algorithms?|from[-_\s]?scratch|implementations?|"
+    r"guide|cookbook|code[-_\s]?of[-_\s]?learn"
     r")($|[-_./\s])",
     re.I,
 )
 
 _NON_PROJECT_TEXT_RE = re.compile(
-    r"\b("
+    r"(?:\b("
     r"roadmap|learning\s+path|self[\s-]+study(?:ing)?|study\s+guide|"
     r"awesome\s+list|curated\s+list|list\s+of\s+(?:mostly\s+)?free|"
     r"free\s+resources?|collection\s+of\s+(?:free\s+)?resources?|"
@@ -88,19 +118,20 @@ _NON_PROJECT_TEXT_RE = re.compile(
     r"solutions?\s+and\s+notes?|specialization\s+by|coursera|udemy|edx|pluralsight|udacity|"
     r"starter\s+files?\s+for|projects?\s+and\s+exercises?|nd\s+program|"
     r"a\s+list\s+of\s+popular|list\s+of\s+(?:popular\s+)?github\s+projects?|"
-    r"source\s+code\s+for\s+the\s+book|book\s+code\s+repository|textbook|"
+    r"source\s+code\s+for\s+the\s+book|book\s+code\s+repository|textbook|cookbook|"
     r"machine\s+learning\s+course|deep\s+learning\s+tutorial|"
     r"examples?\s+and\s+tutorials?|tutorial[\s-]+style\s+notebooks?|"
     r"python\s+examples?\s+of\s+popular|python\s+notebooks?\s+with|"
+    r"python\s+code\s+for\s+common|plain\s+python\s+implementations?\s+of\s+basic|"
+    r"master\s+the\s+essential\s+skills|hand[\s-]*on\s+project|"
     r"syllabus|interview\s+(?:prep|preparation|questions)|cheat\s*sheet|"
     r"personal\s+learning|contains?\s+learnings?|learnings?\s+about|"
     r"educational\s+workshops?|workshop\s+archive|"
     r"developer\s+portfolio|personal\s+portfolio|proficient\s+in|"
     r"case\s+studies\s+and\s+projects|study\s+materials?|"
     r"complete\s+guide\s+to\s+learn|step[\s-]+by[\s-]+step\s+guide\s+to\s+learn|"
-    r"tutorials?|"
-    r"\u5165\u95e8\u6559\u7a0b|\u5b9e\u6218"
-    r")\b",
+    r"tutorials?"
+    r")\b|\u5165\u95e8\u6559\u7a0b|\u5b9e\u6218|\u673a\u5668\u5b66\u4e60\u7b97\u6cd5)",
     re.I,
 )
 
@@ -217,7 +248,10 @@ _GITHUB_TERM_EXPANSIONS: dict[str, str] = {
 }
 
 
-def is_non_project_github_repo(
+GitHubRepoKind = Literal["project", "collection", "learning_resource", "excluded"]
+
+
+def classify_github_repo(
     *,
     title: str,
     summary: str | None = None,
@@ -226,10 +260,10 @@ def is_non_project_github_repo(
     topics: tuple[str, ...] | list[str] = (),
     archived: bool | None = None,
     stars_count: int | None = None,
-) -> bool:
-    """Return True when a GitHub repo looks like a roadmap, list, course, or profile README."""
+) -> GitHubRepoKind:
+    """Classify a GitHub repository into a buildable project vs related/excluded item."""
     if archived is True:
-        return True
+        return "excluded"
 
     repo_name = title.strip()
     owner = (owner_login or "").strip()
@@ -241,23 +275,56 @@ def is_non_project_github_repo(
 
     # Profile README repos (e.g. username/username) are personal bios, not projects.
     if owner and repo_name and owner.casefold() == repo_name.casefold():
-        return True
+        return "excluded"
 
-    # Empty description + zero stars gives students nothing actionable to study or build from.
     text_summary = (summary or "").strip()
     text_description = (description or "").strip()
-    if not text_summary and not text_description and (stars_count is None or stars_count == 0):
-        return True
-
-    if _NON_PROJECT_NAME_RE.search(repo_name):
-        return True
-
-    topic_set = {topic.strip().casefold() for topic in topics if isinstance(topic, str)}
-    if topic_set & _NON_PROJECT_TOPICS:
-        return True
+    if not text_summary and not text_description:
+        if stars_count is None or stars_count == 0:
+            return "excluded"
+        return "learning_resource"
 
     combined_text = f"{text_summary} {text_description}".strip()
-    return bool(combined_text and _NON_PROJECT_TEXT_RE.search(combined_text))
+    if _COLLECTION_NAME_RE.search(repo_name) or (
+        combined_text and _COLLECTION_TEXT_RE.search(combined_text)
+    ):
+        return "collection"
+
+    topic_set = {topic.strip().casefold() for topic in topics if isinstance(topic, str)}
+    if (
+        (owner and owner.casefold() in _BOOK_PUBLISHER_OWNERS)
+        or _NON_PROJECT_NAME_RE.search(repo_name)
+        or (topic_set & _NON_PROJECT_TOPICS)
+        or (combined_text and _NON_PROJECT_TEXT_RE.search(combined_text))
+    ):
+        return "learning_resource"
+
+    return "project"
+
+
+def is_non_project_github_repo(
+    *,
+    title: str,
+    summary: str | None = None,
+    description: str | None = None,
+    owner_login: str | None = None,
+    topics: tuple[str, ...] | list[str] = (),
+    archived: bool | None = None,
+    stars_count: int | None = None,
+) -> bool:
+    """Return True when a GitHub repo looks like a roadmap, list, course, or profile README."""
+    return (
+        classify_github_repo(
+            title=title,
+            summary=summary,
+            description=description,
+            owner_login=owner_login,
+            topics=topics,
+            archived=archived,
+            stars_count=stars_count,
+        )
+        != "project"
+    )
 
 
 def is_non_project_record(record: NormalizedSourceRecord) -> bool:

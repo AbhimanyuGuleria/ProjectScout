@@ -162,6 +162,11 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
               {matchPercent}% match
             </span>
           ) : null}
+          {result.result_kind === "related" && result.related_label ? (
+            <span className="inline-flex items-center rounded-full border border-ember-300/25 bg-ember-300/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-ember-200">
+              {result.related_label}
+            </span>
+          ) : null}
           {sourceNames.map((name) => (
             <span
               key={name}

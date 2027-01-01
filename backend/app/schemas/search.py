@@ -191,6 +191,8 @@ class SearchResultRead(BaseModel):
     score_contributions: ScoreBreakdownRead
     explanation: str | None
     match_reasons: list[str] = Field(default_factory=list)
+    result_kind: Literal["project", "related"] = "project"
+    related_label: str | None = None
     project: SearchProjectRead
 
 
@@ -205,5 +207,7 @@ class SearchResponse(BaseModel):
     filters: SearchFilters
     embedding_model: str | None
     retrieval: RetrievalInfoRead
+    has_exact_projects: bool = True
+    fallback_notice: str | None = None
     results: list[SearchResultRead]
     created_at: datetime

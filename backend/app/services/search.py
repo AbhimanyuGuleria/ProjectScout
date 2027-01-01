@@ -6,13 +6,13 @@ import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.connectors.github import is_non_project_github_repo
+from app.connectors.github import classify_github_repo
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.models.enums import SourceName
@@ -458,6 +458,48 @@ def _build_match_reasons(
     return reasons[:4]
 
 
+_NO_PROJECTS_FALLBACK_NOTICE = (
+    "No buildable projects were found for this search yet — here are some related "
+    "research papers, models, and learning resources you can build a project from."
+)
+
+
+def classify_bundle_result(
+    bundle: _ProjectBundle,
+) -> tuple[Literal["project", "related", "excluded"], str | None]:
+    """Truthfully classify a stored bundle into buildable project, related item, or excluded."""
+    source_names = {src.source for src in bundle.sources}
+    if SourceName.GITHUB in source_names:
+        gh_src = next(src for src in bundle.sources if src.source is SourceName.GITHUB)
+        attr = gh_src.attribution or {}
+        owner_login = attr.get("owner_login")
+        topics = attr.get("topics")
+        archived = attr.get("archived")
+        kind = classify_github_repo(
+            title=bundle.project.title,
+            summary=bundle.project.summary,
+            description=bundle.project.description,
+            owner_login=owner_login if isinstance(owner_login, str) else None,
+            topics=topics if isinstance(topics, list) else (),
+            archived=archived if isinstance(archived, bool) else None,
+            stars_count=bundle.project.stars_count,
+        )
+        if kind == "project":
+            return ("project", None)
+        if kind == "collection":
+            return ("related", "Project collection")
+        if kind == "learning_resource":
+            return ("related", "Learning resource")
+        if SourceName.ARXIV in source_names:
+            return ("related", "Research paper")
+        return ("excluded", None)
+    if SourceName.ARXIV in source_names:
+        return ("related", "Research paper")
+    if SourceName.HUGGINGFACE in source_names:
+        return ("related", "Model or dataset")
+    return ("project", None)
+
+
 def _entry_primary_source(bundle: _ProjectBundle) -> str:
     """Bucket key for source diversity (prefers multi-source/rare sources over GitHub)."""
     source_names = {src.source for src in bundle.sources}
@@ -639,29 +681,16 @@ async def execute_search(
     preferences = await _load_profile_preferences(db, user_id)
     now = datetime.now(UTC)
 
-    ranked_entries: list[tuple[float, float, str, RankedProject, _ProjectBundle]] = []
+    project_entries: list[tuple[float, float, str, RankedProject, _ProjectBundle]] = []
+    related_entries: list[tuple[float, float, str, RankedProject, _ProjectBundle]] = []
+    classifications: dict[UUID, tuple[Literal["project", "related"], str | None]] = {}
     for candidate in outcome.candidates:
         bundle = bundles.get(candidate.project_id)
         if bundle is None:
             continue
-        # Hide GitHub roadmaps, awesome lists, courses, portfolios, and profile READMEs
-        # that may already exist in the catalog so students only see real projects.
-        if bundle.sources and all(src.source is SourceName.GITHUB for src in bundle.sources):
-            gh_src = bundle.sources[0]
-            attr = gh_src.attribution or {}
-            owner_login = attr.get("owner_login")
-            topics = attr.get("topics")
-            archived = attr.get("archived")
-            if is_non_project_github_repo(
-                title=bundle.project.title,
-                summary=bundle.project.summary,
-                description=bundle.project.description,
-                owner_login=owner_login if isinstance(owner_login, str) else None,
-                topics=topics if isinstance(topics, list) else (),
-                archived=archived if isinstance(archived, bool) else None,
-                stars_count=bundle.project.stars_count,
-            ):
-                continue
+        kind, related_label = classify_bundle_result(bundle)
+        if kind == "excluded":
+            continue
         evidence = _build_ranking_evidence(
             bundle,
             now=now,
@@ -680,17 +709,37 @@ async def execute_search(
             ),
             weights=settings.ranking_weights,
         )
-        ranked_entries.append(
-            (
-                -ranked.final_score,
-                -candidate.rrf_score,
-                candidate.project_id.hex,
-                ranked,
-                bundle,
-            )
+        entry = (
+            -ranked.final_score,
+            -candidate.rrf_score,
+            candidate.project_id.hex,
+            ranked,
+            bundle,
         )
-    ranked_entries.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
-    selected = balance_results_by_source(ranked_entries, limit=request.limit)
+        classifications[bundle.project.id] = (kind, related_label)
+        if kind == "project":
+            project_entries.append(entry)
+        else:
+            related_entries.append(entry)
+
+    project_entries.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+    related_entries.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+
+    if project_entries:
+        real_selected = project_entries[: request.limit]
+        remaining = request.limit - len(real_selected)
+        related_fill = (
+            balance_results_by_source(related_entries, limit=remaining)
+            if remaining > 0
+            else []
+        )
+        selected = [*real_selected, *related_fill]
+        has_exact_projects = True
+        fallback_notice: str | None = None
+    else:
+        selected = balance_results_by_source(related_entries, limit=request.limit)
+        has_exact_projects = False
+        fallback_notice = _NO_PROJECTS_FALLBACK_NOTICE if selected else None
 
     search_query = SearchQuery(
         user_id=user_id,
@@ -725,6 +774,8 @@ async def execute_search(
             score_contributions=breakdown,
             explanation=ranked.explanation,
             match_reasons=_build_match_reasons(breakdown, bundle, preferences),
+            result_kind=classifications[bundle.project.id][0],
+            related_label=classifications[bundle.project.id][1],
             project=_build_project_read(bundle),
         )
         for row, ranked, bundle, breakdown in persisted
@@ -737,6 +788,8 @@ async def execute_search(
         filters=request.filters,
         embedding_model=outcome.embedding_model,
         retrieval=_retrieval_info(outcome.embedding_model),
+        has_exact_projects=has_exact_projects,
+        fallback_notice=fallback_notice,
         results=result_rows,
         created_at=search_query.created_at,
     )
@@ -773,6 +826,9 @@ async def get_search(
         bundle = bundles.get(row.project_id)
         if bundle is None:
             continue
+        kind, related_label = classify_bundle_result(bundle)
+        if kind == "excluded":
+            continue
         breakdown = _validated_breakdown(row.score_contributions)
         results.append(
             SearchResultRead(
@@ -782,15 +838,23 @@ async def get_search(
                 score_contributions=breakdown,
                 explanation=row.explanation,
                 match_reasons=_build_match_reasons(breakdown, bundle, preferences),
+                result_kind=kind,
+                related_label=related_label,
                 project=_build_project_read(bundle),
             )
         )
+    has_exact_projects = any(item.result_kind == "project" for item in results)
+    fallback_notice = (
+        _NO_PROJECTS_FALLBACK_NOTICE if (results and not has_exact_projects) else None
+    )
     return SearchResponse(
         query_id=search_query.id,
         query=search_query.query_text,
         filters=SearchFilters.model_validate(search_query.filters),
         embedding_model=search_query.embedding_model,
         retrieval=_retrieval_info(search_query.embedding_model),
+        has_exact_projects=has_exact_projects,
+        fallback_notice=fallback_notice,
         results=results,
         created_at=search_query.created_at,
     )

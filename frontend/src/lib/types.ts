@@ -219,6 +219,8 @@ export interface SearchProject {
   enrichment: ProjectEnrichment;
 }
 
+export type SearchResultKind = "project" | "related";
+
 export interface SearchResult {
   id: string;
   rank_position: number;
@@ -226,6 +228,8 @@ export interface SearchResult {
   score_contributions: ScoreBreakdown;
   explanation: string | null;
   match_reasons: string[];
+  result_kind?: SearchResultKind;
+  related_label?: string | null;
   project: SearchProject;
 }
 
@@ -324,6 +328,8 @@ export interface SearchResponse {
   filters: SearchFilters;
   embedding_model: string | null;
   retrieval: RetrievalInfo;
+  has_exact_projects?: boolean;
+  fallback_notice?: string | null;
   results: SearchResult[];
   created_at: string;
 }
