@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -22,21 +25,50 @@ from app.schemas.projects import (
     SavedProjectsResponse,
 )
 from app.services.ai import (
+    IMPROVEMENT_PROMPT_VERSION,
     AiError,
     AiProvider,
     build_project_improvement_prompts,
+    generate_and_validate_project_improvement,
     get_ai_provider,
-    validate_project_improvement,
 )
 from app.services.rate_limit import consume_rate_limits, user_rate_rule
 from app.services.search import _build_project_read, _load_project_bundles
 
 _PROJECT_VIEW_RATE_SCOPE = "project_view"
 _PROJECT_IMPROVE_RATE_SCOPE = "project_improve"
+_IMPROVE_CACHE_TTL_SECONDS = 24 * 60 * 60
+_IMPROVE_CACHE_MAX_ENTRIES = 256
+_IMPROVE_CACHE: dict[str, tuple[float, ProjectImprovementRead]] = {}
 _AI_IMPROVE_DISABLED_MESSAGE = (
     "AI suggestions are not switched on for this server yet. "
     "Everything else still works without them."
 )
+
+
+def clear_improvement_cache() -> None:
+    """Clear in-process AI suggestion cache (used in tests)."""
+    _IMPROVE_CACHE.clear()
+
+
+def _improvement_cache_key(
+    project_id: UUID,
+    context: dict[str, Any],
+    provider_name: str,
+    model_name: str | None,
+) -> str:
+    raw = json.dumps(
+        {
+            "project_id": str(project_id),
+            "context": context,
+            "provider": provider_name,
+            "model": model_name,
+            "prompt_version": IMPROVEMENT_PROMPT_VERSION,
+        },
+        sort_keys=True,
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 async def _require_project(db: AsyncSession, project_id: UUID) -> Project:
@@ -134,6 +166,15 @@ async def improve_project(
             message=_AI_IMPROVE_DISABLED_MESSAGE,
             status_code=503,
         )
+    context = _improvement_grounding_context(bundle)
+    cache_key = _improvement_cache_key(project_id, context, ai_provider.name, ai_provider.model)
+    cached = _IMPROVE_CACHE.get(cache_key)
+    if cached is not None:
+        expires_at, cached_result = cached
+        if time.monotonic() < expires_at:
+            return cached_result
+        _IMPROVE_CACHE.pop(cache_key, None)
+
     if settings.rate_limit_enabled:
         await consume_rate_limits(
             db,
@@ -148,28 +189,33 @@ async def improve_project(
         )
 
     system_prompt, user_prompt = build_project_improvement_prompts(
-        project_context=_improvement_grounding_context(bundle),
+        project_context=context,
         max_context_chars=settings.ai_max_context_chars,
     )
     try:
-        output = await ai_provider.generate_json(
+        validated = await generate_and_validate_project_improvement(
+            ai_provider,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
         )
-        validated = validate_project_improvement(output)
     except AiError as exc:
         raise AppError(
             code=exc.code,
             message=exc.message,
             status_code=exc.status_code,
         ) from exc
-    return ProjectImprovementRead(
+    result = ProjectImprovementRead(
         project_id=project_id,
         content=validated.content,
         provider=validated.provider,
         model=validated.model,
         generated_at=datetime.now(UTC),
     )
+    if len(_IMPROVE_CACHE) >= _IMPROVE_CACHE_MAX_ENTRIES:
+        oldest_key = min(_IMPROVE_CACHE, key=lambda key: _IMPROVE_CACHE[key][0])
+        _IMPROVE_CACHE.pop(oldest_key, None)
+    _IMPROVE_CACHE[cache_key] = (time.monotonic() + _IMPROVE_CACHE_TTL_SECONDS, result)
+    return result
 
 
 async def record_project_view(

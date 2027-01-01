@@ -26,8 +26,55 @@ from app.schemas.projects import (
 
 COMPARISON_PROMPT_VERSION = "comparison-v1"
 COMPARISON_SCHEMA_VERSION = "comparison-summary-v1"
-IMPROVEMENT_PROMPT_VERSION = "project-improve-v1"
+IMPROVEMENT_PROMPT_VERSION = "project-improve-v2"
 IMPROVEMENT_SCHEMA_VERSION = "project-improvement-v1"
+
+# Explicit OpenAPI-compatible response schema for Gemini structured JSON output.
+GEMINI_IMPROVEMENT_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "required": [
+        "overview",
+        "suggested_features",
+        "improvements",
+        "suggested_technologies",
+    ],
+    "properties": {
+        "overview": {"type": "STRING"},
+        "suggested_features": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "improvements": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "suggested_technologies": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+}
+
+GEMINI_COMPARISON_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "required": [
+        "overview",
+        "project_highlights",
+        "key_tradeoffs",
+        "evidence_gaps",
+        "evidence_ids",
+    ],
+    "properties": {
+        "overview": {"type": "STRING"},
+        "project_highlights": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "required": ["project_id", "strengths", "tradeoffs", "evidence_ids"],
+                "properties": {
+                    "project_id": {"type": "STRING"},
+                    "strengths": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "tradeoffs": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "evidence_ids": {"type": "ARRAY", "items": {"type": "STRING"}},
+                },
+            },
+        },
+        "key_tradeoffs": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "evidence_gaps": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "evidence_ids": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+}
 
 
 class AiError(Exception):
@@ -103,6 +150,13 @@ def ai_status(settings: Settings) -> AiStatusRead:
             model=None,
             message=_AI_UNAVAILABLE_MESSAGE,
         )
+    if settings.ai_provider == "gemini" and settings.gemini_api_key is None:
+        return AiStatusRead(
+            available=False,
+            provider="gemini",
+            model=settings.gemini_model,
+            message="Gemini API key is not configured yet in backend/.env.",
+        )
     model = {
         "ollama": settings.ollama_model,
         "openai_compatible": settings.openai_model,
@@ -132,6 +186,46 @@ class DisabledAiProvider:
             provider=self.name,
             model=None,
         )
+
+
+def _friendly_http_error(provider: str, model: str, status_code: int) -> AiError:
+    if provider == "gemini":
+        if status_code in {401, 403}:
+            return AiError(
+                code="AI_PROVIDER_UNAVAILABLE",
+                message="Gemini rejected the API key. Check GEMINI_API_KEY in backend/.env.",
+                status_code=503,
+                provider=provider,
+                model=model,
+            )
+        if status_code == 404:
+            return AiError(
+                code="AI_PROVIDER_UNAVAILABLE",
+                message=(
+                    f"Gemini model '{model}' was not found. Check GEMINI_MODEL in backend/.env."
+                ),
+                status_code=503,
+                provider=provider,
+                model=model,
+            )
+        if status_code == 429:
+            return AiError(
+                code="RATE_LIMITED",
+                message=(
+                    "Gemini rate limit or quota was reached. "
+                    "Please wait a moment and try again."
+                ),
+                status_code=429,
+                provider=provider,
+                model=model,
+            )
+    return AiError(
+        code="AI_PROVIDER_UNAVAILABLE",
+        message=f"The AI provider returned HTTP {status_code}.",
+        status_code=503,
+        provider=provider,
+        model=model,
+    )
 
 
 async def _post_json_with_retries(
@@ -178,14 +272,11 @@ async def _post_json_with_retries(
         if response.status_code >= 500 and attempt < max_retries:
             await asyncio.sleep(0.25 * (attempt + 1))
             continue
+        if response.status_code == 429 and attempt < max_retries:
+            await asyncio.sleep(0.5 * (attempt + 1))
+            continue
         if response.status_code >= 400:
-            raise AiError(
-                code="AI_PROVIDER_UNAVAILABLE",
-                message=f"The AI provider returned HTTP {response.status_code}.",
-                status_code=503,
-                provider=provider,
-                model=model,
-            )
+            raise _friendly_http_error(provider, model, response.status_code)
         try:
             data = response.json()
         except ValueError as exc:
@@ -318,16 +409,27 @@ class GeminiAiProvider:
         self.max_retries = settings.ai_max_retries
         self.max_output_tokens = settings.ai_max_output_tokens
 
-    async def generate_json(self, *, system_prompt: str, user_prompt: str) -> AiGenerationOutput:
+    async def generate_json(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        response_schema: dict[str, Any] | None = None,
+    ) -> AiGenerationOutput:
+        generation_config: dict[str, Any] = {
+            "responseMimeType": "application/json",
+            "maxOutputTokens": self.max_output_tokens,
+            "temperature": 0.4,
+        }
+        if response_schema is not None:
+            generation_config["responseSchema"] = response_schema
+
         data = await _post_json_with_retries(
             url=f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
             payload={
                 "system_instruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                "generationConfig": {
-                    "responseMimeType": "application/json",
-                    "maxOutputTokens": self.max_output_tokens,
-                },
+                "generationConfig": generation_config,
             },
             headers={
                 "Content-Type": "application/json",
@@ -340,13 +442,26 @@ class GeminiAiProvider:
         )
         candidates = data.get("candidates")
         first = candidates[0] if isinstance(candidates, list) and candidates else None
+        if isinstance(first, dict) and first.get("finishReason") == "MAX_TOKENS":
+            raise AiError(
+                code="AI_INVALID_OUTPUT",
+                message="The AI response was truncated before finishing JSON output. Try again.",
+                status_code=502,
+                provider=self.name,
+                model=self.model,
+            )
         content_obj = first.get("content") if isinstance(first, dict) else None
         parts = content_obj.get("parts") if isinstance(content_obj, dict) else None
-        text = (
-            parts[0].get("text")
-            if isinstance(parts, list) and parts and isinstance(parts[0], dict)
-            else None
-        )
+        text = None
+        if isinstance(parts, list):
+            for part in parts:
+                if (
+                    isinstance(part, dict)
+                    and isinstance(part.get("text"), str)
+                    and not part.get("thought")
+                ):
+                    text = part["text"]
+                    break
         if not isinstance(text, str) or not text.strip():
             raise AiError(
                 code="AI_INVALID_OUTPUT",
@@ -366,6 +481,38 @@ def get_ai_provider(settings: Settings) -> AiProvider:
     if settings.ai_provider == "gemini":
         return GeminiAiProvider(settings)
     return DisabledAiProvider()
+
+
+def _serialize_bounded_context(context: dict[str, Any], max_context_chars: int) -> str:
+    """Serialize context to valid JSON without ever slicing mid-object."""
+    serialized = json.dumps(context, ensure_ascii=True, separators=(",", ":"))
+    if len(serialized) <= max_context_chars:
+        return serialized
+
+    trimmed = json.loads(serialized)
+    if isinstance(trimmed, dict):
+        # Trim long text fields cleanly inside nested project dicts first.
+        def _shrink(obj: Any, cap: int) -> None:
+            if isinstance(obj, dict):
+                for key, val in list(obj.items()):
+                    if (
+                        key in {"description", "summary"}
+                        and isinstance(val, str)
+                        and len(val) > cap
+                    ):
+                        obj[key] = val[:cap].rstrip() + "..."
+                    else:
+                        _shrink(val, cap)
+            elif isinstance(obj, list):
+                for item in obj:
+                    _shrink(item, cap)
+
+        for cap in (1500, 800, 400, 180, 0):
+            _shrink(trimmed, cap)
+            candidate = json.dumps(trimmed, ensure_ascii=True, separators=(",", ":"))
+            if len(candidate) <= max_context_chars:
+                return candidate
+    return json.dumps({"note": "context truncated to fit limit"}, ensure_ascii=True)
 
 
 def build_comparison_prompts(
@@ -394,9 +541,7 @@ def build_comparison_prompts(
         "cite only evidence_ids that appear inside <source_data>; "
         "clearly note when heuristic estimates or source facts are missing."
     )
-    serialized = json.dumps(comparison_context, ensure_ascii=True, separators=(",", ":"))
-    if len(serialized) > max_context_chars:
-        serialized = serialized[:max_context_chars]
+    serialized = _serialize_bounded_context(comparison_context, max_context_chars)
     user_prompt = (
         "Compare the shortlisted projects below using only the stored facts, derived tags, "
         "and heuristic estimates.\n"
@@ -431,9 +576,7 @@ def build_project_improvement_prompts(
         "never include any URL, URI, http://, https://, www., or link field; "
         "return 1-6 suggested_features, 1-6 improvements, and 1-8 technologies."
     )
-    serialized = json.dumps(project_context, ensure_ascii=True, separators=(",", ":"))
-    if len(serialized) > max_context_chars:
-        serialized = serialized[:max_context_chars]
+    serialized = _serialize_bounded_context(project_context, max_context_chars)
     user_prompt = (
         "Suggest how a student could extend or improve the project below using only its "
         "stored facts, tags, and estimates.\n"
@@ -442,6 +585,38 @@ def build_project_improvement_prompts(
         "</source_data>"
     )
     return system_prompt, user_prompt
+
+
+def _extract_json_object(raw_text: str, *, provider: str, model: str) -> Any:
+    text = raw_text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        # Handle chatty models that wrap the JSON object in intro/outro text.
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            try:
+                return json.loads(text[start : end + 1])
+            except json.JSONDecodeError as exc:
+                raise AiError(
+                    code="AI_INVALID_OUTPUT",
+                    message="The AI output could not be parsed as valid JSON.",
+                    status_code=502,
+                    provider=provider,
+                    model=model,
+                ) from exc
+        raise AiError(
+            code="AI_INVALID_OUTPUT",
+            message="The AI output could not be parsed as valid JSON.",
+            status_code=502,
+            provider=provider,
+            model=model,
+        ) from None
 
 
 def validate_project_improvement(
@@ -454,7 +629,7 @@ def validate_project_improvement(
     except ValidationError as exc:
         raise AiError(
             code="AI_INVALID_OUTPUT",
-            message="The AI suggestions failed strict validation.",
+            message=f"The AI suggestions failed strict validation: {exc.errors()[0]['msg']}.",
             status_code=502,
             provider=output.provider,
             model=output.model,
@@ -468,22 +643,51 @@ def validate_project_improvement(
     )
 
 
-def _extract_json_object(raw_text: str, *, provider: str, model: str) -> Any:
-    text = raw_text.strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        if len(lines) >= 3 and lines[-1].strip() == "```":
-            text = "\n".join(lines[1:-1]).strip()
+async def _call_provider_json(
+    provider: AiProvider,
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    response_schema: dict[str, Any] | None = None,
+) -> AiGenerationOutput:
+    if isinstance(provider, GeminiAiProvider) and response_schema is not None:
+        return await provider.generate_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_schema=response_schema,
+        )
+    return await provider.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+
+
+async def generate_and_validate_project_improvement(
+    provider: AiProvider,
+    *,
+    system_prompt: str,
+    user_prompt: str,
+) -> ValidatedProjectImprovement:
+    """Generate project suggestions with 1 bounded validation-repair retry."""
+    output = await _call_provider_json(
+        provider,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        response_schema=GEMINI_IMPROVEMENT_SCHEMA,
+    )
     try:
-        return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise AiError(
-            code="AI_INVALID_OUTPUT",
-            message="The AI output could not be parsed as valid JSON.",
-            status_code=502,
-            provider=provider,
-            model=model,
-        ) from exc
+        return validate_project_improvement(output)
+    except AiError as first_error:
+        repair_prompt = (
+            f"{user_prompt}\n\n"
+            f"Your previous JSON response failed strict validation: {first_error.message}\n"
+            "Return ONLY the corrected JSON object matching the exact schema, "
+            "with no URLs, links, or extra keys."
+        )
+        repaired = await _call_provider_json(
+            provider,
+            system_prompt=system_prompt,
+            user_prompt=repair_prompt,
+            response_schema=GEMINI_IMPROVEMENT_SCHEMA,
+        )
+        return validate_project_improvement(repaired)
 
 
 def validate_comparison_summary(

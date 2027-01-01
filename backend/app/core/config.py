@@ -95,8 +95,8 @@ class Settings(BaseSettings):
     # Connector cache, bounded outbound HTTP, and per-source rate limits.
     connector_cache_enabled: bool = True
     connector_cache_ttl_seconds: int = Field(default=3600, ge=1)
-    connector_http_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
-    connector_http_max_retries: int = Field(default=2, ge=0, le=10)
+    connector_http_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
+    connector_http_max_retries: int = Field(default=1, ge=0, le=10)
     connector_http_backoff_base_seconds: float = Field(default=1.0, ge=0, le=60)
     connector_http_max_backoff_seconds: float = Field(default=30.0, ge=0, le=300)
     connector_http_max_response_bytes: int = Field(
@@ -153,14 +153,14 @@ class Settings(BaseSettings):
     ai_provider: Literal["disabled", "ollama", "openai_compatible", "gemini"] = "disabled"
     ai_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     ai_max_retries: int = Field(default=1, ge=0, le=3)
-    ai_max_output_tokens: int = Field(default=1200, ge=128, le=8192)
+    ai_max_output_tokens: int = Field(default=2048, ge=128, le=8192)
     ai_max_context_chars: int = Field(default=12000, ge=1000, le=50000)
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = Field(default="llama3.2", max_length=120)
     openai_base_url: str = "https://api.openai.com/v1"
     openai_model: str = Field(default="", max_length=120)
     openai_api_key: SecretStr | None = None
-    gemini_model: str = Field(default="gemini-2.0-flash", max_length=120)
+    gemini_model: str = Field(default="gemini-2.5-flash", max_length=120)
     gemini_api_key: SecretStr | None = None
 
     @model_validator(mode="after")
@@ -176,9 +176,7 @@ class Settings(BaseSettings):
         if self.email_provider == "smtp" and not (self.smtp_host and self.smtp_host.strip()):
             raise ValueError("SMTP_HOST must be set when EMAIL_PROVIDER=smtp")
         if self.app_env == "production" and self.email_provider != "smtp":
-            raise ValueError(
-                "EMAIL_PROVIDER=smtp and SMTP_HOST must be configured in production"
-            )
+            raise ValueError("EMAIL_PROVIDER=smtp and SMTP_HOST must be configured in production")
         return self
 
     @model_validator(mode="after")
