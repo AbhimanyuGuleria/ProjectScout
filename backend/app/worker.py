@@ -611,6 +611,70 @@ async def run_worker_once(
     return True
 
 
+def select_auto_refresh_topic(
+    topics: list[str],
+    *,
+    interval_hours: float,
+    now: datetime,
+) -> tuple[str, str]:
+    """Deterministically pick the next topic and time bucket for periodic refreshes."""
+    if not topics:
+        raise ValueError("catalog_auto_refresh_topics must not be empty.")
+    interval_seconds = max(60, int(interval_hours * 3600))
+    slot = int(now.timestamp()) // interval_seconds
+    topic = topics[slot % len(topics)].strip()
+    return topic, str(slot)
+
+
+async def enqueue_auto_refresh_batch(
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Enqueue one low-priority, idempotent refresh batch across sources."""
+    if not settings.catalog_auto_refresh_enabled or not settings.catalog_auto_refresh_topics:
+        return 0
+    current = now or datetime.now(UTC)
+    topic, bucket = select_auto_refresh_topic(
+        settings.catalog_auto_refresh_topics,
+        interval_hours=settings.catalog_auto_refresh_interval_hours,
+        now=current,
+    )
+    digest = hashlib.sha256(topic.casefold().encode("utf-8")).hexdigest()[:12]
+    specs: tuple[tuple[str, str, dict[str, Any]], ...] = (
+        ("github", "github_search", {"query": topic, "limit": settings.catalog_auto_refresh_limit}),
+        ("arxiv", "arxiv_search", {"query": topic, "limit": settings.catalog_auto_refresh_limit}),
+        (
+            "hf_space",
+            "huggingface_search",
+            {"resource": "space", "query": topic, "limit": settings.catalog_auto_refresh_limit},
+        ),
+    )
+    created_count = 0
+    async with session_factory() as session:
+        for label, job_type, payload in specs:
+            key = f"auto-refresh:{label}:{digest}:{bucket}"
+            _, created = await enqueue_job(
+                session,
+                job_type,
+                payload,
+                idempotency_key=key,
+                priority=-20,
+                now=current,
+            )
+            if created:
+                created_count += 1
+    if created_count:
+        logger.info(
+            "worker.catalog_refresh_enqueued",
+            topic=topic,
+            bucket=bucket,
+            jobs_created=created_count,
+        )
+    return created_count
+
+
 async def _prewarm_worker_embeddings(settings: Settings) -> None:
     started = time.monotonic()
     try:
@@ -640,14 +704,33 @@ async def run_worker(
     session_factory = create_session_factory(engine)
     http = ConnectorHttpClient.from_settings(active_settings)
     last_heartbeat = 0.0
+    last_refresh_check = 0.0
+    refresh_check_interval = max(
+        60.0,
+        min(active_settings.catalog_auto_refresh_interval_hours * 3600.0, 900.0),
+    )
     logger.info(
         "worker.started",
         environment=active_settings.app_env,
         worker_id=worker_id,
+        auto_refresh=active_settings.catalog_auto_refresh_enabled,
     )
     prewarm_task = asyncio.create_task(_prewarm_worker_embeddings(active_settings))
     try:
         while stop_event is None or not stop_event.is_set():
+            monotonic_before = time.monotonic()
+            if (
+                active_settings.catalog_auto_refresh_enabled
+                and monotonic_before - last_refresh_check >= refresh_check_interval
+            ):
+                last_refresh_check = monotonic_before
+                try:
+                    await enqueue_auto_refresh_batch(session_factory, active_settings)
+                except Exception as exc:
+                    logger.warning(
+                        "worker.catalog_refresh_error",
+                        error_type=type(exc).__name__,
+                    )
             worked = False
             try:
                 worked = await run_worker_once(

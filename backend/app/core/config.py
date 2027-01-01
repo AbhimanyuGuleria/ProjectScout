@@ -121,6 +121,25 @@ class Settings(BaseSettings):
     worker_retry_backoff_seconds: int = Field(default=30, ge=0, le=3600)
     worker_retry_max_backoff_seconds: int = Field(default=3600, ge=0, le=86400)
     worker_id: str | None = Field(default=None, max_length=100)
+    # Optional periodic catalog refresh scheduler inside the worker.
+    # Disabled by default so tests/dev never call external APIs unexpectedly.
+    catalog_auto_refresh_enabled: bool = False
+    catalog_auto_refresh_interval_hours: float = Field(default=24.0, ge=0.25, le=168.0)
+    catalog_auto_refresh_limit: int = Field(default=15, ge=5, le=30)
+    catalog_auto_refresh_topics: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "machine learning python",
+            "computer vision pytorch",
+            "rag llm chatbot",
+            "cybersecurity python",
+            "fullstack web nextjs",
+            "iot esp32",
+            "healthcare medical ai",
+            "fintech analytics python",
+            "robotics ros2",
+            "climate agriculture prediction",
+        ]
+    )
 
     # Local embeddings and backfill (Phase 5). `sentence_transformers` is the
     # production/local model runtime; `hashing` is a deterministic offline
@@ -318,7 +337,7 @@ class Settings(BaseSettings):
             return url
         raise ValueError("DATABASE_URL must be a PostgreSQL connection URL")
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator("cors_origins", "catalog_auto_refresh_topics", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: object) -> object:
         if not isinstance(value, str):
