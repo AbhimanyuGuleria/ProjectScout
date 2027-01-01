@@ -153,15 +153,15 @@ def test_connector_and_worker_defaults_are_bounded() -> None:
 
     assert settings.connector_cache_enabled is True
     assert settings.connector_cache_ttl_seconds == 3600
-    assert settings.connector_http_timeout_seconds == 15.0
-    assert settings.connector_http_max_retries == 2
+    assert settings.connector_http_timeout_seconds == 10.0
+    assert settings.connector_http_max_retries == 1
     assert settings.connector_rate_limit_enabled is True
     assert settings.github_rate_limit_requests == 60
     assert settings.arxiv_rate_limit_requests == 1
     assert settings.arxiv_rate_limit_window_seconds == 3
     assert settings.huggingface_rate_limit_requests == 60
     assert settings.worker_lease_seconds == 120
-    assert settings.worker_poll_interval_seconds == 2.0
+    assert settings.worker_poll_interval_seconds == 0.5
     assert settings.github_token is None
     assert settings.huggingface_token is None
 
@@ -249,9 +249,9 @@ def test_retrieval_and_embedding_defaults_and_bounds() -> None:
     assert settings.embedding_device == "cpu"
     assert settings.embedding_batch_size == 32
     assert settings.embedding_max_document_chars == 6000
-    assert settings.search_vector_candidates == 30
-    assert settings.search_keyword_candidates == 30
-    assert settings.search_candidate_pool_limit == 50
+    assert settings.search_vector_candidates == 60
+    assert settings.search_keyword_candidates == 60
+    assert settings.search_candidate_pool_limit == 100
     assert settings.search_rrf_k == 60
     assert settings.search_rate_limit_requests == 30
     assert settings.search_rate_limit_window_seconds == 60
