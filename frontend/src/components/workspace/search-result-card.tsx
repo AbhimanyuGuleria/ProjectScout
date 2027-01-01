@@ -23,7 +23,7 @@ import {
   HARDWARE_LABELS,
   SOURCE_LABELS,
 } from "@/lib/labels";
-import { humanizeToken } from "@/lib/search";
+import { briefProjectDescription, humanizeToken } from "@/lib/search";
 import type { SearchResult, SearchTag, SourceName } from "@/lib/types";
 
 function sourceLabel(source: SourceName | string): string {
@@ -102,10 +102,7 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
     project.domains.length > 0 ||
     project.technologies.length > 0 ||
     project.categories.length > 0;
-  const showDescription =
-    project.description !== null &&
-    project.description.trim().length > 0 &&
-    project.description.trim() !== (project.summary ?? "").trim();
+  const brief = briefProjectDescription(project);
   const matchPercent = Number.isFinite(result.final_score)
     ? Math.max(0, Math.min(100, Math.round(result.final_score * 100)))
     : null;
@@ -187,7 +184,33 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
           </Link>
         </h3>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-2">
+          <p
+            className={
+              brief.isFallback
+                ? "pretty text-sm leading-6 text-slate-400"
+                : "pretty text-sm leading-6 text-slate-300"
+            }
+          >
+            {brief.text}
+          </p>
+          {brief.fullText ? (
+            <details className="group mt-2">
+              <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-medium text-slate-300 transition hover:border-signal-300/35 hover:text-slate-100 [&::-webkit-details-marker]:hidden">
+                <ChevronDown
+                  aria-hidden="true"
+                  className="size-3.5 transition-transform group-open:rotate-180"
+                />
+                Read the full description
+              </summary>
+              <p className="pretty mt-2.5 rounded-2xl border border-white/[0.07] bg-ink-950/45 p-4 text-[13px] leading-6 whitespace-pre-line text-slate-300">
+                {brief.fullText}
+              </p>
+            </details>
+          ) : null}
+        </div>
+
+        <div className="mt-3.5 flex flex-wrap items-center gap-2">
           <Link
             href={`/workspace/projects/${project.id}`}
             className={buttonClasses({ variant: "secondary", size: "sm" })}
@@ -207,35 +230,9 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
             )}
             {saved ? "Saved" : "Save"}
           </Button>
-        </div>
-
-        <div className="mt-4">
-          <p className="text-[11px] font-medium tracking-wide text-slate-500 uppercase">
-            What this project is about
-          </p>
-          {project.summary ? (
-            <p className="pretty mt-1.5 text-sm leading-6 text-slate-300">
-              {project.summary}
-            </p>
-          ) : (
-            <p className="mt-1.5 text-sm leading-6 text-slate-500">
-              The source did not include a short summary for this project yet.
-            </p>
-          )}
-          {showDescription ? (
-            <details className="group mt-3">
-              <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-signal-300/35 hover:text-slate-100 [&::-webkit-details-marker]:hidden">
-                <ChevronDown
-                  aria-hidden="true"
-                  className="size-3.5 transition-transform group-open:rotate-180"
-                />
-                Read the full description
-              </summary>
-              <p className="pretty mt-3 rounded-2xl border border-white/[0.07] bg-ink-950/45 p-4 text-[13px] leading-6 whitespace-pre-line text-slate-300">
-                {project.description}
-              </p>
-            </details>
-          ) : null}
+          <span className="text-xs text-slate-500">
+            Open details for full overview &amp; AI ideas
+          </span>
         </div>
 
         <div className="mt-4 flex items-start gap-3 rounded-2xl border border-signal-300/15 bg-signal-300/[0.045] p-4">

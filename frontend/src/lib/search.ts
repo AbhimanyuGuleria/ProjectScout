@@ -9,6 +9,7 @@ import type {
   DurationBucket,
   HardwareLevel,
   SearchFilters,
+  SearchProject,
   SearchRequest,
   SearchSource,
   SourceName,
@@ -359,4 +360,163 @@ export function groupProjectSources(
     }
   }
   return grouped;
+}
+
+export interface BriefProjectDescription {
+  text: string;
+  isFallback: boolean;
+  isTruncated: boolean;
+  fullText: string | null;
+}
+
+function normalizeWhitespace(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function joinNaturalList(items: readonly string[]): string {
+  if (items.length <= 1) {
+    return items[0] ?? "";
+  }
+  if (items.length === 2) {
+    return `${items[0]} and ${items[1]}`;
+  }
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+function trimToBriefSnippet(text: string, maxChars: number): {
+  snippet: string;
+  truncated: boolean;
+} {
+  if (text.length <= maxChars) {
+    return { snippet: text, truncated: false };
+  }
+
+  const window = text.slice(0, maxChars + 1);
+  const sentenceMatches = Array.from(window.matchAll(/[.!?](?=\s|$)/g));
+  const minSentenceEnd = Math.floor(maxChars * 0.4);
+  const bestSentence = sentenceMatches
+    .map((match) => (match.index ?? -1) + 1)
+    .filter((end) => end >= minSentenceEnd && end <= maxChars)
+    .pop();
+
+  if (bestSentence !== undefined) {
+    return { snippet: text.slice(0, bestSentence).trim(), truncated: true };
+  }
+
+  const cutLimit = Math.max(1, maxChars - 1);
+  const lastSpace = text.lastIndexOf(" ", cutLimit);
+  const minWordCut = Math.floor(cutLimit * 0.4);
+  const end = lastSpace >= minWordCut ? lastSpace : cutLimit;
+  const trimmed = text.slice(0, end).replace(/[\s,;:.!?-]+$/, "");
+  return { snippet: `${trimmed}…`, truncated: true };
+}
+
+function fallbackSourcePhrase(sources: readonly SearchSource[]): string {
+  if (sources.length === 0) {
+    return "Project";
+  }
+  if (sources.length === 1) {
+    const only = sources[0];
+    if (only.source === "arxiv") {
+      return "Research paper on arXiv";
+    }
+    if (only.source === "huggingface") {
+      return isDatasetSource(only)
+        ? "Dataset on Hugging Face"
+        : "Hugging Face resource";
+    }
+    const label = SOURCE_LABELS[only.source] ?? humanizeToken(only.source);
+    return `${label} project`;
+  }
+  const labels = Array.from(
+    new Set(
+      sources.map(
+        (source) => SOURCE_LABELS[source.source] ?? humanizeToken(source.source),
+      ),
+    ),
+  );
+  return `${joinNaturalList(labels)} project`;
+}
+
+/**
+ * Produces an instant (zero-AI) 1-2 sentence overview for search cards from
+ * stored source text, falling back to factual tags/estimates when blank.
+ */
+export function briefProjectDescription(
+  project: SearchProject,
+  maxChars = 220,
+): BriefProjectDescription {
+  const rawSummary = project.summary ? normalizeWhitespace(project.summary) : "";
+  const rawDescription = project.description
+    ? normalizeWhitespace(project.description)
+    : "";
+  const chosen = rawSummary || rawDescription;
+  const fullTextRaw =
+    project.description && rawDescription.length > 0
+      ? project.description.trim()
+      : project.summary && rawSummary.length > 0
+        ? project.summary.trim()
+        : null;
+
+  if (chosen.length > 0) {
+    const { snippet, truncated } = trimToBriefSnippet(chosen, maxChars);
+    const hasMore =
+      truncated ||
+      (rawDescription.length > 0 && rawDescription !== snippet);
+    return {
+      text: snippet,
+      isFallback: false,
+      isTruncated: truncated,
+      fullText: hasMore ? fullTextRaw : null,
+    };
+  }
+
+  const techNames = project.technologies
+    .map((tag) => tag.name.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  if (techNames.length === 0 && project.primary_language?.trim()) {
+    techNames.push(project.primary_language.trim());
+  }
+  const domainNames = project.domains
+    .map((tag) => tag.name.trim())
+    .filter(Boolean)
+    .slice(0, 2);
+  const difficulty = project.enrichment.difficulty_level
+    ? DIFFICULTY_LABELS[project.enrichment.difficulty_level]
+    : null;
+
+  const hasFacts =
+    project.sources.length > 0 ||
+    techNames.length > 0 ||
+    domainNames.length > 0 ||
+    difficulty !== null;
+
+  if (!hasFacts) {
+    return {
+      text: "No summary was provided by the source yet.",
+      isFallback: true,
+      isTruncated: false,
+      fullText: null,
+    };
+  }
+
+  let sentence = fallbackSourcePhrase(project.sources);
+  if (techNames.length > 0) {
+    sentence += ` using ${joinNaturalList(techNames)}`;
+  }
+  if (domainNames.length > 0) {
+    sentence += ` focused on ${joinNaturalList(domainNames)}`;
+  }
+  sentence += ".";
+  if (difficulty) {
+    sentence += ` ${difficulty} difficulty.`;
+  }
+
+  return {
+    text: sentence,
+    isFallback: true,
+    isTruncated: false,
+    fullText: null,
+  };
 }

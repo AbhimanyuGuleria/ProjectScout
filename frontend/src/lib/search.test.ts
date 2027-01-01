@@ -4,6 +4,7 @@ import {
   activeFilterChips,
   activeFilterCount,
   attributionEntries,
+  briefProjectDescription,
   buildSearchRequest,
   emptySearchFilterDraft,
   formatPercent,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/search";
 import type {
   SearchFilters,
+  SearchProject,
   SearchSource,
   TaxonomyResponse,
 } from "@/lib/types";
@@ -363,6 +365,154 @@ describe("groupProjectSources", () => {
       papers: [],
       datasets: [],
       projectLinks: [],
+    });
+  });
+});
+
+function makeProject(overrides: Partial<SearchProject> = {}): SearchProject {
+  return {
+    id: "project-1",
+    title: "Demo Project",
+    summary: null,
+    description: null,
+    primary_language: null,
+    license: null,
+    stars_count: null,
+    forks_count: null,
+    source_created_at: null,
+    source_updated_at: null,
+    published_at: null,
+    sources: [],
+    technologies: [],
+    domains: [],
+    categories: [],
+    enrichment: {
+      difficulty_level: null,
+      difficulty_confidence: null,
+      estimated_duration: null,
+      duration_confidence: null,
+      hardware_level: null,
+      hardware_confidence: null,
+      enrichment_method: null,
+      enriched_at: null,
+    },
+    ...overrides,
+  };
+}
+
+describe("briefProjectDescription", () => {
+  it("returns a short summary directly without truncation", () => {
+    const brief = briefProjectDescription(
+      makeProject({
+        summary: "An open-source toolkit for training lightweight vision models.",
+      }),
+    );
+    expect(brief).toEqual({
+      text: "An open-source toolkit for training lightweight vision models.",
+      isFallback: false,
+      isTruncated: false,
+      fullText: null,
+    });
+  });
+
+  it("exposes full description when longer than summary", () => {
+    const brief = briefProjectDescription(
+      makeProject({
+        summary: "Short overview.",
+        description: "Short overview. With much more detail about setup and benchmarks.",
+      }),
+    );
+    expect(brief.text).toBe("Short overview.");
+    expect(brief.isFallback).toBe(false);
+    expect(brief.isTruncated).toBe(false);
+    expect(brief.fullText).toBe(
+      "Short overview. With much more detail about setup and benchmarks.",
+    );
+  });
+
+  it("trims long descriptions cleanly at a sentence boundary", () => {
+    const first =
+      "A Python library that builds retrieval-augmented study guides from PDF lecture notes with local embeddings.";
+    const second =
+      "It evaluates recall across multiple chunk sizes and outputs clean markdown summaries with inline page citations for every single answer generated.";
+    const brief = briefProjectDescription(
+      makeProject({
+        description: `${first}\n\n${second}`,
+      }),
+      180,
+    );
+    expect(brief.text).toBe(first);
+    expect(brief.isFallback).toBe(false);
+    expect(brief.isTruncated).toBe(true);
+    expect(brief.fullText).toBe(`${first}\n\n${second}`);
+  });
+
+  it("trims a single long sentence on a word boundary with an ellipsis", () => {
+    const text =
+      "A comprehensive framework for distributed multimodal reasoning across large clusters of commodity laptops using quantized weights and deterministic caching";
+    const brief = briefProjectDescription(makeProject({ summary: text }), 90);
+    expect(brief.text.length).toBeLessThanOrEqual(90);
+    expect(brief.text.endsWith("…")).toBe(true);
+    expect(brief.isTruncated).toBe(true);
+    expect(brief.fullText).toBe(text);
+  });
+
+  it("builds a factual fallback from stored sources, tags, and difficulty", () => {
+    const brief = briefProjectDescription(
+      makeProject({
+        sources: [makeSource({ source: "github" })],
+        technologies: [
+          {
+            id: "t1",
+            slug: "python",
+            name: "Python",
+            derivation_method: "rule",
+            confidence: 0.9,
+          },
+          {
+            id: "t2",
+            slug: "pytorch",
+            name: "PyTorch",
+            derivation_method: "rule",
+            confidence: 0.8,
+          },
+        ],
+        domains: [
+          {
+            id: "d1",
+            slug: "nlp",
+            name: "NLP",
+            derivation_method: "rule",
+            confidence: 0.8,
+          },
+        ],
+        enrichment: {
+          difficulty_level: "intermediate",
+          difficulty_confidence: 0.7,
+          estimated_duration: null,
+          duration_confidence: null,
+          hardware_level: null,
+          hardware_confidence: null,
+          enrichment_method: "rule-v1",
+          enriched_at: "2026-01-01T00:00:00Z",
+        },
+      }),
+    );
+    expect(brief).toEqual({
+      text: "GitHub project using Python and PyTorch focused on NLP. Intermediate difficulty.",
+      isFallback: true,
+      isTruncated: false,
+      fullText: null,
+    });
+  });
+
+  it("returns an honest message when no text or facts are stored", () => {
+    const brief = briefProjectDescription(makeProject());
+    expect(brief).toEqual({
+      text: "No summary was provided by the source yet.",
+      isFallback: true,
+      isTruncated: false,
+      fullText: null,
     });
   });
 });
