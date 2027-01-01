@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     # Development convenience only: logs raw verification/reset tokens. Refused
     # in production and off by default.
     auth_dev_log_tokens: bool = False
+    # Optional Google OAuth 2.0 (Authorization Code + PKCE). Disabled when unset.
+    google_client_id: str | None = Field(default=None, max_length=255)
+    google_client_secret: SecretStr | None = None
+    google_redirect_uri: str | None = Field(default=None, max_length=512)
     # Email delivery adapter for verification/password-reset links.
     email_provider: Literal["noop", "smtp"] = "noop"
     app_public_url: str = "http://localhost:3000"
@@ -250,10 +254,21 @@ class Settings(BaseSettings):
         "openai_api_key",
         "gemini_api_key",
         "smtp_password",
+        "google_client_secret",
         mode="before",
     )
     @classmethod
     def normalize_optional_token(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
+    @field_validator("google_client_id", "google_redirect_uri", mode="before")
+    @classmethod
+    def normalize_optional_google_string(cls, value: object) -> object:
         if value is None:
             return None
         if isinstance(value, str):

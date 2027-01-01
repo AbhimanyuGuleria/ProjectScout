@@ -11,9 +11,21 @@ export type SkillProficiency = "beginner" | "intermediate" | "advanced";
 export interface User {
   id: string;
   email: string;
+  username?: string | null;
   status: UserStatus;
   email_verified_at: string | null;
   created_at: string;
+}
+
+export interface AuthProviders {
+  google_enabled: boolean;
+  username_login_enabled: boolean;
+}
+
+export interface UsernameAvailability {
+  username: string;
+  available: boolean;
+  message: string;
 }
 
 export interface SessionInfo {

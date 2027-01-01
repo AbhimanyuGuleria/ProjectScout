@@ -2,6 +2,8 @@
 
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 128;
+export const USERNAME_MIN_LENGTH = 3;
+export const USERNAME_MAX_LENGTH = 30;
 export const TOKEN_MIN_LENGTH = 20;
 export const TOKEN_MAX_LENGTH = 512;
 export const GOALS_MAX_LENGTH = 1000;
@@ -11,6 +13,7 @@ export const MAX_SKILLS = 50;
 export const MAX_DOMAINS = 30;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USERNAME_PATTERN = /^[a-z0-9][a-z0-9_.-]{1,28}[a-z0-9]$/;
 
 export function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
@@ -18,6 +21,20 @@ export function normalizeEmail(value: string): string {
 
 export function isValidEmail(value: string): boolean {
   return EMAIL_PATTERN.test(normalizeEmail(value));
+}
+
+export function normalizeUsername(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function isValidUsername(value: string): boolean {
+  const cleaned = normalizeUsername(value);
+  return (
+    cleaned.length >= USERNAME_MIN_LENGTH &&
+    cleaned.length <= USERNAME_MAX_LENGTH &&
+    !cleaned.includes("@") &&
+    USERNAME_PATTERN.test(cleaned)
+  );
 }
 
 export type PasswordCheckId = "length" | "not-spaces" | "variety";

@@ -3,10 +3,14 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, Mail } from "lucide-react";
+import { ArrowRight, UserRound } from "lucide-react";
 
 import { AuthHeading } from "@/components/auth/auth-shell";
 import { FormAlert } from "@/components/auth/form-feedback";
+import {
+  GoogleSignInButton,
+  useAuthProviders,
+} from "@/components/auth/google-sign-in-button";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -14,13 +18,14 @@ import { PasswordField, TextField } from "@/components/ui/password-field";
 import { api, describeError, fieldError, isApiError } from "@/lib/api";
 import {
   isValidEmail,
+  isValidUsername,
   normalizeEmail,
   PASSWORD_MAX_LENGTH,
   safeNextPath,
 } from "@/lib/validation";
 
 interface LoginErrors {
-  email?: string;
+  identifier?: string;
   password?: string;
   form?: string;
 }
@@ -29,10 +34,12 @@ export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = safeNextPath(searchParams.get("next"));
+  const oauthError = searchParams.get("error");
   const { status, establish } = useAuth();
   const { toast } = useToast();
+  const providers = useAuthProviders();
 
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<LoginErrors>({});
   const [submitting, setSubmitting] = useState(false);
@@ -50,11 +57,13 @@ export function LoginForm() {
     }
 
     const nextErrors: LoginErrors = {};
-    const normalizedEmail = normalizeEmail(email);
-    if (!normalizedEmail) {
-      nextErrors.email = "Enter your email address.";
-    } else if (!isValidEmail(normalizedEmail)) {
-      nextErrors.email = "Enter a valid email address.";
+    const normalized = normalizeEmail(identifier);
+    if (!normalized) {
+      nextErrors.identifier = "Enter your email address or username.";
+    } else if (normalized.includes("@") && !isValidEmail(normalized)) {
+      nextErrors.identifier = "Enter a valid email address.";
+    } else if (!normalized.includes("@") && !isValidUsername(normalized)) {
+      nextErrors.identifier = "Enter a valid username or email address.";
     }
     if (!password) {
       nextErrors.password = "Enter your password.";
@@ -62,13 +71,16 @@ export function LoginForm() {
       nextErrors.password = "Passwords can be at most 128 characters.";
     }
     setErrors(nextErrors);
-    if (nextErrors.email || nextErrors.password) {
+    if (nextErrors.identifier || nextErrors.password) {
       return;
     }
 
     setSubmitting(true);
     try {
-      const session = await api.auth.login({ email: normalizedEmail, password });
+      const session = await api.auth.login({
+        identifier: normalized,
+        password,
+      });
       establish(session);
       toast({
         tone: "success",
@@ -78,12 +90,15 @@ export function LoginForm() {
       router.replace(nextPath);
     } catch (caught) {
       if (isApiError(caught) && caught.status === 401) {
-        setErrors({ form: "Invalid email or password." });
+        setErrors({ form: "Invalid email, username, or password." });
       } else if (isApiError(caught) && caught.status === 403) {
         setErrors({ form: caught.message });
       } else {
         setErrors({
-          email: fieldError(caught, "email") ?? undefined,
+          identifier:
+            fieldError(caught, "identifier") ??
+            fieldError(caught, "email") ??
+            undefined,
           password: fieldError(caught, "password") ?? undefined,
           form: describeError(caught),
         });
@@ -114,25 +129,45 @@ export function LoginForm() {
       />
 
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
-        {errors.form ? <FormAlert message={errors.form} /> : null}
+        {errors.form ? (
+          <FormAlert message={errors.form} />
+        ) : oauthError === "google_failed" ? (
+          <FormAlert message="Google sign-in didn't finish. Please try again or sign in with your email or username." />
+        ) : null}
+
+        {providers.googleEnabled ? (
+          <>
+            <GoogleSignInButton nextPath={nextPath} />
+            <div className="flex items-center gap-3">
+              <span className="h-px flex-1 bg-white/[0.08]" />
+              <span className="font-mono text-[10px] tracking-[0.14em] text-slate-500 uppercase">
+                Or continue with password
+              </span>
+              <span className="h-px flex-1 bg-white/[0.08]" />
+            </div>
+          </>
+        ) : null}
 
         <TextField
-          label="Email address"
-          type="email"
-          name="email"
-          value={email}
+          label="Email or username"
+          type="text"
+          name="identifier"
+          value={identifier}
           onChange={(value) => {
-            setEmail(value);
-            if (errors.email || errors.form) {
-              setErrors((current) => ({ ...current, email: undefined, form: undefined }));
+            setIdentifier(value);
+            if (errors.identifier || errors.form) {
+              setErrors((current) => ({
+                ...current,
+                identifier: undefined,
+                form: undefined,
+              }));
             }
           }}
-          autoComplete="email"
-          placeholder="you@university.edu"
-          icon={<Mail aria-hidden="true" className="size-3.5" />}
-          error={errors.email}
+          autoComplete="username"
+          placeholder="you@university.edu or alex_dev"
+          icon={<UserRound aria-hidden="true" className="size-3.5" />}
+          error={errors.identifier}
           disabled={submitting}
-          inputMode="email"
           autoCapitalize="none"
           spellCheck={false}
         />

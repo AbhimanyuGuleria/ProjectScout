@@ -1,9 +1,14 @@
 """Authentication business logic: accounts, sessions, and single-use tokens."""
 
+import base64
+import hashlib
+import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 from uuid import UUID
 
+import httpx
 import structlog
 from argon2 import PasswordHasher
 from sqlalchemy import select, update
@@ -31,9 +36,12 @@ from app.services.token_delivery import AuthTokenDelivery
 
 logger = structlog.get_logger(__name__)
 
-INVALID_CREDENTIALS_MESSAGE = "Invalid email or password."
+INVALID_CREDENTIALS_MESSAGE = "Invalid email, username, or password."
 INVALID_TOKEN_MESSAGE = "This token is invalid or has expired."
 RATE_LIMIT_MESSAGE = "Too many requests. Please try again later."
+GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 
 
 @dataclass(slots=True)
@@ -104,15 +112,18 @@ async def register_user(
     client_ip: str,
     hasher: PasswordHasher,
     delivery: AuthTokenDelivery,
+    username: str | None = None,
 ) -> bool:
-    """Create an account when the email is available.
+    """Create an account when the email (and optional username) is available.
 
     Returns ``True`` when a new account was created. Duplicate registrations
     intentionally behave like success at the API boundary so callers cannot use
-    signup to discover whether an email is registered. The password is hashed
-    before the insert attempt so the duplicate path performs comparable work.
+    signup to discover whether an email or username is registered. The password
+    is hashed before the insert attempt so the duplicate path performs
+    comparable work.
     """
     normalized = _normalize_email(email)
+    normalized_username = username.strip().lower() if username else None
     await _apply_rate_limits(
         db,
         settings,
@@ -127,10 +138,23 @@ async def register_user(
     )
 
     now = utc_now()
+    if normalized_username is not None:
+        existing_email = await db.scalar(select(User.id).where(User.email == normalized))
+        existing_username = await db.scalar(
+            select(User.id).where(User.username == normalized_username)
+        )
+        if existing_username is not None and existing_email is None:
+            raise AppError(
+                code="USERNAME_TAKEN",
+                message="That username is already taken. Try another one.",
+                status_code=409,
+            )
+
     raw_token = generate_token()
     token_expires_at = now + timedelta(seconds=settings.email_verification_ttl_seconds)
     user = User(
         email=normalized,
+        username=normalized_username,
         password_hash=hash_password(hasher, password),
         status=UserStatus.ACTIVE,
     )
@@ -139,7 +163,7 @@ async def register_user(
         await db.flush()
     except IntegrityError:
         await db.rollback()
-        logger.info("auth.registration_existing_email")
+        logger.info("auth.registration_existing_account")
         return False
 
     db.add(
@@ -200,6 +224,7 @@ async def login_user(
     hasher: PasswordHasher,
     dummy_password_hash: str,
 ) -> IssuedSession:
+    """Sign in using either an email address or a username."""
     normalized = _normalize_email(email)
     await _apply_rate_limits(
         db,
@@ -221,7 +246,8 @@ async def login_user(
     )
 
     now = utc_now()
-    user = await db.scalar(select(User).where(User.email == normalized))
+    lookup_column = User.email if "@" in normalized else User.username
+    user = await db.scalar(select(User).where(lookup_column == normalized))
     candidate_hash = user.password_hash if user is not None else dummy_password_hash
     password_valid = verify_password(hasher, candidate_hash, password)
     if user is None or not password_valid or user.status is not UserStatus.ACTIVE:
@@ -438,3 +464,223 @@ async def confirm_password_reset(
     )
     await db.commit()
     logger.info("auth.password_reset_completed", user_id=str(user.id))
+
+
+async def check_username_availability(
+    db: AsyncSession,
+    *,
+    username: str,
+    exclude_user_id: UUID | None = None,
+) -> tuple[str, bool, str]:
+    """Check whether a lowercase username is available in the database."""
+    normalized = username.strip().lower()
+    query = select(User.id).where(User.username == normalized)
+    if exclude_user_id is not None:
+        query = query.where(User.id != exclude_user_id)
+    existing = await db.scalar(query)
+    if existing is not None:
+        return (normalized, False, "That username is already taken. Try another one.")
+    return (normalized, True, f"@{normalized} is available.")
+
+
+async def update_username(
+    db: AsyncSession,
+    *,
+    user: User,
+    username: str,
+) -> User:
+    """Assign or update a user's unique lowercase username."""
+    normalized = username.strip().lower()
+    existing = await db.scalar(
+        select(User.id).where(User.username == normalized, User.id != user.id)
+    )
+    if existing is not None:
+        raise AppError(
+            code="USERNAME_TAKEN",
+            message="That username is already taken. Try another one.",
+            status_code=409,
+        )
+    user.username = normalized
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise AppError(
+            code="USERNAME_TAKEN",
+            message="That username is already taken. Try another one.",
+            status_code=409,
+        ) from None
+    await db.refresh(user)
+    return user
+
+
+def google_oauth_enabled(settings: Settings) -> bool:
+    return bool(settings.google_client_id and settings.google_client_secret)
+
+
+def google_redirect_uri(settings: Settings) -> str:
+    if settings.google_redirect_uri:
+        return settings.google_redirect_uri
+    base = settings.app_public_url.rstrip("/")
+    return f"{base}{settings.api_v1_prefix}/auth/google/callback"
+
+
+def safe_oauth_next_path(raw: str | None) -> str:
+    if not raw or not raw.startswith("/") or raw.startswith("//") or "\\" in raw:
+        return "/workspace"
+    if raw.startswith("/login") or raw.startswith("/register"):
+        return "/workspace"
+    return raw
+
+
+def build_pkce_pair() -> tuple[str, str]:
+    verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def build_google_authorization_url(
+    settings: Settings,
+    *,
+    state: str,
+    code_challenge: str,
+) -> str:
+    if not settings.google_client_id:
+        raise AppError(
+            code="GOOGLE_OAUTH_DISABLED",
+            message="Google sign-in is not configured on this server yet.",
+            status_code=503,
+        )
+    params = {
+        "client_id": settings.google_client_id,
+        "redirect_uri": google_redirect_uri(settings),
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+        "prompt": "select_account",
+    }
+    return f"{GOOGLE_AUTHORIZE_URL}?{urlencode(params)}"
+
+
+async def login_with_google_code(
+    db: AsyncSession,
+    *,
+    code: str,
+    code_verifier: str,
+    settings: Settings,
+    client_ip: str,
+    user_agent: str | None,
+    hasher: PasswordHasher,
+) -> IssuedSession:
+    """Exchange a Google OAuth code with PKCE, verify identity, and issue a session."""
+    if not google_oauth_enabled(settings):
+        raise AppError(
+            code="GOOGLE_OAUTH_DISABLED",
+            message="Google sign-in is not configured on this server yet.",
+            status_code=503,
+        )
+    assert settings.google_client_id is not None
+    assert settings.google_client_secret is not None
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+        token_res = await client.post(
+            GOOGLE_TOKEN_URL,
+            data={
+                "code": code,
+                "client_id": settings.google_client_id,
+                "client_secret": settings.google_client_secret.get_secret_value(),
+                "redirect_uri": google_redirect_uri(settings),
+                "grant_type": "authorization_code",
+                "code_verifier": code_verifier,
+            },
+        )
+        if token_res.status_code != 200:
+            raise AppError(
+                code="GOOGLE_OAUTH_FAILED",
+                message="Could not complete Google sign-in.",
+                status_code=401,
+            )
+        token_payload = token_res.json()
+        access_token = token_payload.get("access_token")
+        if not isinstance(access_token, str) or not access_token:
+            raise AppError(
+                code="GOOGLE_OAUTH_FAILED",
+                message="Google did not return a valid sign-in token.",
+                status_code=401,
+            )
+        info_res = await client.get(
+            GOOGLE_USERINFO_URL,
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if info_res.status_code != 200:
+            raise AppError(
+                code="GOOGLE_OAUTH_FAILED",
+                message="Could not verify your Google account details.",
+                status_code=401,
+            )
+        info = info_res.json()
+
+    google_sub = info.get("sub")
+    raw_email = info.get("email")
+    email_verified = info.get("email_verified")
+    if (
+        not isinstance(google_sub, str)
+        or not google_sub.strip()
+        or not isinstance(raw_email, str)
+        or not raw_email.strip()
+        or email_verified is not True
+    ):
+        raise AppError(
+            code="GOOGLE_OAUTH_FAILED",
+            message="Google account email must be verified to sign in.",
+            status_code=401,
+        )
+
+    normalized_email = _normalize_email(raw_email)
+    now = utc_now()
+
+    user = await db.scalar(select(User).where(User.google_sub == google_sub))
+    if user is None:
+        user = await db.scalar(select(User).where(User.email == normalized_email))
+        if user is not None:
+            user.google_sub = google_sub
+            if user.email_verified_at is None:
+                user.email_verified_at = now
+        else:
+            user = User(
+                email=normalized_email,
+                google_sub=google_sub,
+                password_hash=hash_password(hasher, generate_token()),
+                status=UserStatus.ACTIVE,
+                email_verified_at=now,
+            )
+            db.add(user)
+            await db.flush()
+
+    if user.status is not UserStatus.ACTIVE:
+        raise AppError(
+            code="UNAUTHENTICATED",
+            message="This account is not active.",
+            status_code=401,
+        )
+
+    user.last_login_at = now
+    record, session_token, csrf_token = _build_session_record(
+        user_id=user.id,
+        settings=settings,
+        now=now,
+        client_ip=client_ip,
+        user_agent=user_agent,
+    )
+    db.add(record)
+    await db.commit()
+    logger.info("auth.google_login_succeeded", user_id=str(user.id))
+    return IssuedSession(
+        user=user,
+        auth_session=record,
+        session_token=session_token,
+        csrf_token=csrf_token,
+    )

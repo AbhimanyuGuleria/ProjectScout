@@ -32,9 +32,17 @@ from app.models.types import enum_type
 
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "users"
-    __table_args__ = (CheckConstraint("email = lower(email)", name="email_lowercase"),)
+    __table_args__ = (
+        CheckConstraint("email = lower(email)", name="email_lowercase"),
+        CheckConstraint(
+            "username IS NULL OR username = lower(username)",
+            name="username_lowercase",
+        ),
+    )
 
     email: Mapped[str] = mapped_column(String(254), nullable=False, unique=True)
+    username: Mapped[str | None] = mapped_column(String(30), nullable=True, unique=True)
+    google_sub: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[UserStatus] = mapped_column(
         enum_type(UserStatus, "user_status", length=16),

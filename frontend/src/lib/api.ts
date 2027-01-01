@@ -1,6 +1,8 @@
 import type {
   AiStatus,
+  AuthProviders,
   AnalysisReport,
+  UsernameAvailability,
   AnalysisReportListResponse,
   ComparisonDetail,
   ComparisonListResponse,
@@ -122,7 +124,7 @@ function readRetryAfter(
 }
 
 export interface ApiRequestOptions {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
   /** Suppress the global session-expired signal (used by session bootstrap). */
@@ -276,15 +278,34 @@ export function describeError(error: unknown): string {
 
 export const api = {
   auth: {
-    register: (input: { email: string; password: string }) =>
+    providers: (signal?: AbortSignal) =>
+      apiRequest<AuthProviders>("/auth/providers", {
+        signal,
+        skipSessionEvent: true,
+      }),
+    register: (input: {
+      email: string;
+      username?: string;
+      password: string;
+    }) =>
       apiRequest<MessageResponse>("/auth/register", {
         method: "POST",
         body: input,
       }),
-    login: (input: { email: string; password: string }) =>
+    login: (input: { identifier?: string; email?: string; password: string }) =>
       apiRequest<SessionResponse>("/auth/login", {
         method: "POST",
         body: input,
+      }),
+    checkUsername: (username: string, signal?: AbortSignal) =>
+      apiRequest<UsernameAvailability>(
+        `/auth/username-availability?username=${encodeURIComponent(username)}`,
+        { signal, skipSessionEvent: true },
+      ),
+    updateUsername: (username: string) =>
+      apiRequest<SessionResponse["user"]>("/auth/username", {
+        method: "PATCH",
+        body: { username },
       }),
     session: (signal?: AbortSignal) =>
       apiRequest<SessionResponse>("/auth/session", {
