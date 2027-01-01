@@ -241,7 +241,9 @@ export function WorkspaceOverview() {
     return null;
   }
 
-  const localPart = session.user.email.split("@")[0] ?? session.user.email;
+  const localPart = session.user.username
+    ? `@${session.user.username}`
+    : (session.user.email.split("@")[0] ?? session.user.email);
   const user = session.user;
   const sessionInfo = session.session;
   const verified = Boolean(user.email_verified_at);

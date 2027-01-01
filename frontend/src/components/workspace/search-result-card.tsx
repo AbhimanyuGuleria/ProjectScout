@@ -7,14 +7,18 @@ import {
   BookmarkCheck,
   ChevronDown,
   Clock,
+  ExternalLink,
   Gauge,
   Layers,
   MonitorSmartphone,
+  Rocket,
   Sparkles,
 } from "lucide-react";
 
 import { useToast } from "@/components/providers/toast-provider";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { ProjectSourceLinks } from "@/components/workspace/project-sources";
 import { api, describeError } from "@/lib/api";
 import {
@@ -23,8 +27,50 @@ import {
   HARDWARE_LABELS,
   SOURCE_LABELS,
 } from "@/lib/labels";
-import { briefProjectDescription, humanizeToken } from "@/lib/search";
+import {
+  briefProjectDescription,
+  humanizeToken,
+  safeExternalUrl,
+} from "@/lib/search";
 import type { SearchResult, SearchTag, SourceName } from "@/lib/types";
+
+function MatchScoreRing({ percent }: { percent: number }) {
+  const radius = 17;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (percent / 100) * circumference;
+
+  return (
+    <div
+      className="relative grid size-11 shrink-0 place-items-center"
+      aria-label={`${percent}% match`}
+    >
+      <svg viewBox="0 0 42 42" className="size-11 -rotate-90" aria-hidden="true">
+        <circle
+          cx="21"
+          cy="21"
+          r={radius}
+          fill="none"
+          stroke="rgb(255 255 255 / 0.1)"
+          strokeWidth="3.5"
+        />
+        <circle
+          cx="21"
+          cy="21"
+          r={radius}
+          fill="none"
+          stroke="#a78bfa"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+        />
+      </svg>
+      <span className="absolute text-[10px] font-semibold tabular-nums text-violet-100">
+        {percent}%
+      </span>
+    </div>
+  );
+}
 
 function sourceLabel(source: SourceName | string): string {
   return SOURCE_LABELS[source as SourceName] ?? humanizeToken(source);
@@ -103,6 +149,10 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
     project.technologies.length > 0 ||
     project.categories.length > 0;
   const brief = briefProjectDescription(project);
+  const primarySourceUrl =
+    project.sources
+      .map((source) => safeExternalUrl(source.source_url))
+      .find((url): url is string => url !== null) ?? null;
   const matchPercent = Number.isFinite(result.final_score)
     ? Math.max(0, Math.min(100, Math.round(result.final_score * 100)))
     : null;
@@ -146,48 +196,51 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
   }
 
   return (
-    <article
+    <Card
       aria-labelledby={titleId}
-      className="glass-panel relative overflow-hidden rounded-3xl p-5 sm:p-6"
+      className="group relative overflow-hidden p-5 transition-colors duration-200 hover:border-violet-400/35 sm:p-6"
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -right-20 size-56 rounded-full bg-signal-400/[0.07] blur-3xl"
+        className="pointer-events-none absolute -top-24 -right-20 size-56 rounded-full bg-violet-500/[0.08] blur-3xl transition-opacity duration-300 group-hover:opacity-100"
       />
 
       <div className="relative">
-        <div className="flex flex-wrap items-center gap-2">
-          {matchPercent !== null ? (
-            <span className="inline-flex items-center rounded-full border border-signal-300/25 bg-signal-300/[0.09] px-2.5 py-0.5 text-[11px] font-medium text-signal-200">
-              {matchPercent}% match
-            </span>
-          ) : null}
-          {result.result_kind === "related" && result.related_label ? (
-            <span className="inline-flex items-center rounded-full border border-ember-300/25 bg-ember-300/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-ember-200">
-              {result.related_label}
-            </span>
-          ) : null}
-          {sourceNames.map((name) => (
-            <span
-              key={name}
-              className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-slate-300"
-            >
-              {sourceLabel(name)}
-            </span>
-          ))}
-        </div>
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {result.result_kind === "related" && result.related_label ? (
+                <Badge variant="warning">{result.related_label}</Badge>
+              ) : (
+                <Badge variant="default">Buildable project</Badge>
+              )}
+              {sourceNames.map((name) => (
+                <Badge key={name} variant="secondary">
+                  {sourceLabel(name)}
+                </Badge>
+              ))}
+              {difficulty ? (
+                <Badge variant="outline">{difficulty}</Badge>
+              ) : null}
+            </div>
 
-        <h3
-          id={titleId}
-          className="balance mt-3 text-xl font-semibold tracking-[-0.025em] text-white sm:text-[1.35rem]"
-        >
-          <Link
-            href={`/workspace/projects/${project.id}`}
-            className="transition-colors hover:text-signal-200"
-          >
-            {project.title}
-          </Link>
-        </h3>
+            <h3
+              id={titleId}
+              className="balance mt-3 text-xl font-semibold tracking-[-0.025em] text-white sm:text-[1.35rem]"
+            >
+              <Link
+                href={`/workspace/projects/${project.id}`}
+                className="transition-colors hover:text-violet-200"
+              >
+                {project.title}
+              </Link>
+            </h3>
+          </div>
+
+          {matchPercent !== null ? (
+            <MatchScoreRing percent={matchPercent} />
+          ) : null}
+        </div>
 
         <div className="mt-2">
           <p
@@ -200,30 +253,42 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
             {brief.text}
           </p>
           {brief.fullText ? (
-            <details className="group mt-2">
-              <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-medium text-slate-300 transition hover:border-signal-300/35 hover:text-slate-100 [&::-webkit-details-marker]:hidden">
+            <details className="group/desc mt-2">
+              <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-medium text-slate-300 transition hover:border-violet-400/40 hover:text-white [&::-webkit-details-marker]:hidden">
                 <ChevronDown
                   aria-hidden="true"
-                  className="size-3.5 transition-transform group-open:rotate-180"
+                  className="size-3.5 transition-transform group-open/desc:rotate-180"
                 />
                 Read the full description
               </summary>
-              <p className="pretty mt-2.5 rounded-2xl border border-white/[0.07] bg-ink-950/45 p-4 text-[13px] leading-6 whitespace-pre-line text-slate-300">
+              <p className="pretty mt-2.5 rounded-2xl border border-white/[0.08] bg-[#06060b]/60 p-4 text-[13px] leading-6 whitespace-pre-line text-slate-300">
                 {brief.fullText}
               </p>
             </details>
           ) : null}
         </div>
 
-        <div className="mt-3.5 flex flex-wrap items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           <Link
-            href={`/workspace/projects/${project.id}`}
-            className={buttonClasses({ variant: "secondary", size: "sm" })}
+            href={`/workspace/projects/${project.id}#build-blueprint-title`}
+            className={buttonClasses({ variant: "primary", size: "sm" })}
           >
-            View details
+            <Rocket aria-hidden="true" className="size-3.5" />
+            Improve &amp; build plan
           </Link>
+          {primarySourceUrl ? (
+            <a
+              href={primarySourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClasses({ variant: "secondary", size: "sm" })}
+            >
+              <ExternalLink aria-hidden="true" className="size-3.5" />
+              View source
+            </a>
+          ) : null}
           <Button
-            variant={saved ? "primary" : "ghost"}
+            variant={saved ? "soft" : "outline"}
             size="sm"
             loading={saving}
             onClick={() => void toggleSave()}
@@ -235,9 +300,13 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
             )}
             {saved ? "Saved" : "Save"}
           </Button>
-          <span className="text-xs text-slate-500">
-            Open details for build blueprint &amp; spin-off ideas
-          </span>
+          <Link
+            href="/workspace/comparisons"
+            className={buttonClasses({ variant: "ghost", size: "sm" })}
+          >
+            <Layers aria-hidden="true" className="size-3.5" />
+            Compare
+          </Link>
         </div>
 
         <div className="mt-4 flex items-start gap-3 rounded-2xl border border-signal-300/15 bg-signal-300/[0.045] p-4">
@@ -314,6 +383,6 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
           </section>
         </div>
       </div>
-    </article>
+    </Card>
   );
 }

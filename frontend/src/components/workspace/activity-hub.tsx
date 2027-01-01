@@ -12,7 +12,9 @@ import {
   Search,
 } from "lucide-react";
 
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/spinner";
+import { FadeIn } from "@/components/ui/motion";
 import { api } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/labels";
 import type { DashboardResponse } from "@/lib/types";
@@ -89,17 +91,18 @@ export function ActivityHub() {
   ];
 
   return (
-    <section className="glass-panel rounded-3xl p-6" aria-label="Activity summary">
+    <FadeIn>
+    <Card className="p-6" aria-label="Activity summary">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="eyebrow text-signal-300">Your activity</p>
+          <p className="eyebrow text-violet-300">Your activity</p>
           <h2 className="mt-1 text-lg font-semibold text-white">
             Your workspace at a glance
           </h2>
         </div>
         <Link
           href="/workspace/search"
-          className="text-xs font-medium text-signal-200 hover:underline"
+          className="text-xs font-medium text-violet-300 transition hover:text-white"
         >
           Find projects
         </Link>
@@ -112,10 +115,13 @@ export function ActivityHub() {
             <Link
               key={card.label}
               href={card.href}
-              className="glass-inset rounded-2xl p-3.5 transition-colors hover:border-signal-300/30"
+              className="group rounded-2xl border border-white/10 bg-[#06060b]/70 p-3.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-violet-400/40 hover:bg-violet-500/[0.06]"
             >
               <dt className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                <Icon aria-hidden="true" className="size-3.5 text-signal-300" />
+                <Icon
+                  aria-hidden="true"
+                  className="size-3.5 text-violet-400 transition-colors group-hover:text-violet-300"
+                />
                 {card.label}
               </dt>
               <dd className="mt-1.5 text-2xl font-semibold tabular-nums text-white">
@@ -189,6 +195,7 @@ export function ActivityHub() {
           )}
         </div>
       </div>
-    </section>
+    </Card>
+    </FadeIn>
   );
 }
