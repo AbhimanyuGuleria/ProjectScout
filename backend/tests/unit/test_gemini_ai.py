@@ -99,9 +99,42 @@ async def test_generate_and_validate_improvement_repairs_once() -> None:
                 assert "failed strict validation" in user_prompt
                 raw = json.dumps(
                     {
-                        "overview": "Solid academic project ready for focused extensions.",
-                        "suggested_features": ["Add reproducible benchmark suite"],
-                        "improvements": ["Expand evaluation metrics and documentation"],
+                        "overview": (
+                            "Solid base for a sharper benchmark-driven student project."
+                        ),
+                        "standout_tip": "Add an interactive failure-mode explorer.",
+                        "what_it_lacks": [
+                            {
+                                "title": "No baseline comparison",
+                                "detail": (
+                                    "The listing doesn't mention comparing against a simple "
+                                    "baseline model."
+                                ),
+                            }
+                        ],
+                        "improvements": [
+                            "Benchmarking: Compare accuracy and latency on a held-out split."
+                        ],
+                        "build_your_own": [
+                            {
+                                "step": "Baseline pipeline",
+                                "deliverable": "Train a fast linear baseline end to end.",
+                                "tip": "Lock your train/test split before tuning models.",
+                            }
+                        ],
+                        "related_project_ideas": [
+                            {
+                                "title": "Exam Error Analyzer",
+                                "field": "EdTech",
+                                "pitch": (
+                                    "Groups common student mistakes into targeted review tips."
+                                ),
+                                "twist": "Swap the input pipeline to graded quiz transcripts.",
+                            }
+                        ],
+                        "suggested_features": [
+                            "Error Explorer: Filter predictions by failure type."
+                        ],
                         "suggested_technologies": ["PyTorch"],
                     }
                 )
@@ -119,7 +152,38 @@ async def test_generate_and_validate_improvement_repairs_once() -> None:
     )
     assert stub.calls == 2
     assert validated.provider == "gemini"
-    assert validated.content.suggested_features == ["Add reproducible benchmark suite"]
+    assert validated.content.suggested_features == [
+        "Error Explorer: Filter predictions by failure type."
+    ]
+    assert validated.content.what_it_lacks[0].title == "No baseline comparison"
+    assert validated.content.build_your_own[0].step == "Baseline pipeline"
+    assert validated.content.related_project_ideas[0].field == "EdTech"
+    assert validated.content.standout_tip == "Add an interactive failure-mode explorer."
+
+
+def test_improvement_validation_rejects_url_in_nested_blueprint_fields() -> None:
+    from app.services.ai import validate_project_improvement
+
+    output = AiGenerationOutput(
+        raw_text=json.dumps(
+            {
+                "overview": "A strong starting project to remix with clearer metrics.",
+                "what_it_lacks": [
+                    {
+                        "title": "No benchmarks",
+                        "detail": "Check https://fake-bench.example for results.",
+                    }
+                ],
+                "improvements": ["Add confusion matrix breakdown."],
+                "suggested_features": ["Side-by-side comparison mode."],
+                "suggested_technologies": ["Python"],
+            }
+        ),
+        provider="gemini",
+        model="gemini-3.5-flash-lite",
+    )
+    with pytest.raises(AiError, match="failed strict validation"):
+        validate_project_improvement(output)
 
 
 @pytest.mark.asyncio

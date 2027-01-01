@@ -276,10 +276,32 @@ export interface AiStatus {
   message: string;
 }
 
+export interface BlueprintGapItem {
+  title: string;
+  detail: string;
+}
+
+export interface BuildYourOwnStep {
+  step: string;
+  deliverable: string;
+  tip?: string;
+}
+
+export interface RelatedProjectIdea {
+  title: string;
+  field: string;
+  pitch: string;
+  twist: string;
+}
+
 export interface ProjectImprovementContent {
   overview: string;
-  suggested_features: string[];
+  standout_tip?: string;
+  what_it_lacks?: BlueprintGapItem[];
   improvements: string[];
+  build_your_own?: BuildYourOwnStep[];
+  related_project_ideas?: RelatedProjectIdea[];
+  suggested_features: string[];
   suggested_technologies: string[];
 }
 

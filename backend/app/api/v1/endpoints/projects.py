@@ -51,7 +51,7 @@ async def create_project_view(
 @router.post(
     "/{project_id}/improve",
     response_model=ProjectImprovementRead,
-    summary="Suggest grounded features, improvements, and technologies for a project",
+    summary="Generate a grounded build blueprint with gaps, upgrades, and spin-off ideas",
 )
 async def improve_project_endpoint(
     project_id: UUID,
@@ -59,6 +59,7 @@ async def improve_project_endpoint(
     db: DbSessionDep,
     settings: SettingsDep,
     provider: AiProviderDep,
+    refresh: bool = False,
 ) -> ProjectImprovementRead:
     return await improve_project(
         db,
@@ -66,4 +67,5 @@ async def improve_project_endpoint(
         auth.user.id,
         project_id,
         provider=provider,
+        refresh=refresh,
     )

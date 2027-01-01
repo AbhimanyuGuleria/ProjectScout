@@ -231,7 +231,7 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
             {saved ? "Saved" : "Save"}
           </Button>
           <span className="text-xs text-slate-500">
-            Open details for full overview &amp; AI ideas
+            Open details for build blueprint &amp; spin-off ideas
           </span>
         </div>
 

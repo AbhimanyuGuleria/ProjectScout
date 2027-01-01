@@ -32,6 +32,7 @@ from app.services.ai import (
     generate_and_validate_project_improvement,
     get_ai_provider,
 )
+from app.services.profile import get_profile_overview
 from app.services.rate_limit import consume_rate_limits, user_rate_rule
 from app.services.search import _build_project_read, _load_project_bundles
 
@@ -117,9 +118,12 @@ async def get_project_detail(
     )
 
 
-def _improvement_grounding_context(bundle: Any) -> dict[str, Any]:
+def _improvement_grounding_context(
+    bundle: Any,
+    student_profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     project = bundle.project
-    return {
+    context: dict[str, Any] = {
         "project": {
             "title": project.title,
             "summary": project.summary,
@@ -143,6 +147,39 @@ def _improvement_grounding_context(bundle: Any) -> dict[str, Any]:
             "listed_on": sorted({source.source.value for source in bundle.sources}),
         }
     }
+    if student_profile:
+        context["student_profile"] = student_profile
+    return context
+
+
+async def _load_student_blueprint_context(
+    db: AsyncSession,
+    user_id: UUID,
+) -> dict[str, Any] | None:
+    overview = await get_profile_overview(db, user_id)
+    data: dict[str, Any] = {}
+    if overview.profile is not None:
+        profile = overview.profile
+        if profile.study_level is not None:
+            data["study_level"] = profile.study_level.value
+        if profile.learning_goals:
+            data["learning_goals"] = profile.learning_goals[:400]
+        if profile.preferred_difficulty is not None:
+            data["preferred_difficulty"] = profile.preferred_difficulty.value
+        if profile.available_duration is not None:
+            data["available_duration"] = profile.available_duration.value
+        if profile.available_hardware is not None:
+            data["available_hardware"] = profile.available_hardware.value
+        if profile.weekly_hours is not None:
+            data["weekly_hours"] = profile.weekly_hours
+    if overview.skills:
+        data["skills"] = [
+            f"{item.skill.name} ({item.proficiency.value})"
+            for item in overview.skills[:15]
+        ]
+    if overview.domains:
+        data["target_domains"] = [domain.name for domain in overview.domains[:10]]
+    return data or None
 
 
 async def improve_project(
@@ -152,8 +189,9 @@ async def improve_project(
     project_id: UUID,
     *,
     provider: AiProvider | None = None,
+    refresh: bool = False,
 ) -> ProjectImprovementRead:
-    """Suggest grounded features, improvements, and technologies for a stored project."""
+    """Generate a grounded student build blueprint for a stored project."""
     bundles = await _load_project_bundles(db, [project_id])
     bundle = bundles.get(project_id)
     if bundle is None:
@@ -166,14 +204,16 @@ async def improve_project(
             message=_AI_IMPROVE_DISABLED_MESSAGE,
             status_code=503,
         )
-    context = _improvement_grounding_context(bundle)
+    student_context = await _load_student_blueprint_context(db, user_id)
+    context = _improvement_grounding_context(bundle, student_context)
     cache_key = _improvement_cache_key(project_id, context, ai_provider.name, ai_provider.model)
-    cached = _IMPROVE_CACHE.get(cache_key)
-    if cached is not None:
-        expires_at, cached_result = cached
-        if time.monotonic() < expires_at:
-            return cached_result
-        _IMPROVE_CACHE.pop(cache_key, None)
+    if not refresh:
+        cached = _IMPROVE_CACHE.get(cache_key)
+        if cached is not None:
+            expires_at, cached_result = cached
+            if time.monotonic() < expires_at:
+                return cached_result
+            _IMPROVE_CACHE.pop(cache_key, None)
 
     if settings.rate_limit_enabled:
         await consume_rate_limits(

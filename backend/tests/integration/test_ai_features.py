@@ -140,13 +140,45 @@ async def test_improve_project_returns_validated_grounded_suggestions(
 
     validated_output = {
         "overview": "This project is a solid base for a healthcare imaging portfolio piece.",
-        "suggested_features": [
-            "Add a simple upload page for test X-ray images",
-            "Show a confidence score next to each prediction",
+        "standout_tip": "Pair Grad-CAM heatmaps with an honest out-of-distribution warning.",
+        "what_it_lacks": [
+            {
+                "title": "No calibration metrics",
+                "detail": (
+                    "The listing doesn't mention checking whether confidence scores match "
+                    "accuracy."
+                ),
+            }
         ],
         "improvements": [
-            "Document how the dataset is split into training and validation sets",
-            "Add tests for the image preprocessing pipeline",
+            "Split Hygiene: Separate patients across train and validation sets to stop leakage",
+            "Preprocessing Tests: Verify grayscale normalization and resizing shapes automatically",
+        ],
+        "build_your_own": [
+            {
+                "step": "Patient-level baseline",
+                "deliverable": (
+                    "Train a lightweight CNN with patient-grouped splits and baseline AUC."
+                ),
+                "tip": (
+                    "Avoid random image splits on medical datasets or scores inflate artificially."
+                ),
+            }
+        ],
+        "related_project_ideas": [
+            {
+                "title": "Crop Leaf Triage",
+                "field": "AgriTech",
+                "pitch": "Lets farmers photograph diseased leaves and see likely issues offline.",
+                "twist": (
+                    "Swap X-ray preprocessing for color-space augmentation and mobile "
+                    "quantization."
+                ),
+            }
+        ],
+        "suggested_features": [
+            "Upload Flow: Add a drag-and-drop test page with side-by-side heatmap overlay",
+            "Confidence Warning: Flag low-confidence predictions for human review",
         ],
         "suggested_technologies": ["Python", "PyTorch", "Gradio"],
     }
@@ -167,6 +199,13 @@ async def test_improve_project_returns_validated_grounded_suggestions(
     assert payload["provider"] == "stub"
     assert payload["model"] == "stub-model-v1"
     assert payload["content"]["overview"] == validated_output["overview"]
+    assert payload["content"]["standout_tip"] == validated_output["standout_tip"]
+    assert payload["content"]["what_it_lacks"] == validated_output["what_it_lacks"]
+    assert payload["content"]["build_your_own"] == validated_output["build_your_own"]
+    assert (
+        payload["content"]["related_project_ideas"]
+        == validated_output["related_project_ideas"]
+    )
     assert payload["content"]["suggested_features"] == validated_output["suggested_features"]
     assert payload["content"]["improvements"] == validated_output["improvements"]
     assert (

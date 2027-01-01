@@ -15,13 +15,13 @@ import {
   Layers,
   MonitorSmartphone,
   Route,
-  Sparkles,
 } from "lucide-react";
 
 import { useToast } from "@/components/providers/toast-provider";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/spinner";
 import { ErrorPanel } from "@/components/ui/state-panel";
+import { ProjectBlueprintSection } from "@/components/workspace/project-blueprint-section";
 import { ProjectSourceLinks } from "@/components/workspace/project-sources";
 import { api, describeError, isApiError } from "@/lib/api";
 import {
@@ -34,7 +34,7 @@ import type {
   ProjectImprovement,
   SearchTag,
 } from "@/lib/types";
-import { AI_OFFLINE_MESSAGE, useAiStatus } from "@/lib/use-ai-status";
+import { useAiStatus } from "@/lib/use-ai-status";
 
 function TagSection({ label, tags }: { label: string; tags: SearchTag[] }) {
   if (tags.length === 0) {
@@ -81,28 +81,6 @@ function FactCard({
           {value}
         </p>
       </div>
-    </div>
-  );
-}
-
-function ImprovementList({ title, items }: { title: string; items: string[] }) {
-  if (items.length === 0) {
-    return null;
-  }
-  return (
-    <div>
-      <h3 className="text-sm font-semibold text-white">{title}</h3>
-      <ul className="mt-2 space-y-1.5 text-[13px] leading-6 text-slate-300">
-        {items.map((item) => (
-          <li key={item} className="flex gap-2">
-            <span
-              aria-hidden="true"
-              className="mt-2 size-1 shrink-0 rounded-full bg-signal-300"
-            />
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }
@@ -264,23 +242,23 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
     }
   }
 
-  async function handleImprove() {
+  async function handleImprove(refresh = false) {
     if (improving) {
       return;
     }
     setImproving(true);
     setImproveError(null);
     try {
-      const result = await api.projects.improve(projectId);
+      const result = await api.projects.improve(projectId, { refresh });
       setImprovement(result);
     } catch (caught) {
       if (isApiError(caught) && caught.code === "AI_DISABLED") {
         setImproveError(
-          "AI suggestions are not switched on for this server yet. Everything else still works without them.",
+          "AI blueprints are not switched on for this server yet. Everything else still works without them.",
         );
       } else if (isApiError(caught) && caught.code === "AI_INVALID_OUTPUT") {
         setImproveError(
-          "The suggestions came back unclear or included links we could not check, so they were not shown. Please try again.",
+          "The blueprint came back unclear or included links we could not verify, so it was not shown. Please try again.",
         );
       } else {
         setImproveError(describeError(caught));
@@ -431,6 +409,14 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
         </dl>
       </header>
 
+      <ProjectBlueprintSection
+        aiStatus={aiStatus}
+        improvement={improvement}
+        improving={improving}
+        improveError={improveError}
+        onGenerate={(refresh) => void handleImprove(refresh)}
+      />
+
       <div className="grid items-start gap-5 lg:grid-cols-[1.15fr_0.85fr]">
         <section className="glass-panel rounded-3xl p-6">
           <div className="flex items-center gap-2">
@@ -511,110 +497,6 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
           )}
         </section>
       </div>
-
-      <section
-        aria-labelledby="improve-project-title"
-        className="glass-panel relative overflow-hidden rounded-3xl p-6"
-      >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-16 size-56 rounded-full bg-ember-400/[0.08] blur-3xl"
-        />
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-ember-300/25 bg-ember-300/[0.08] text-ember-300">
-              <Sparkles aria-hidden="true" className="size-4" />
-            </span>
-            <div>
-              <h2
-                id="improve-project-title"
-                className="text-base font-semibold text-white"
-              >
-                Improve this project
-              </h2>
-              <p className="mt-1 max-w-xl text-xs leading-5 text-slate-400">
-                Optional ideas for extending this project, based only on the
-                details stored above.
-              </p>
-            </div>
-          </div>
-          {aiStatus.loading ? (
-            <span className="text-xs text-slate-500">Checking…</span>
-          ) : aiStatus.available ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={improving}
-              loadingLabel="Thinking…"
-              onClick={() => void handleImprove()}
-            >
-              <Sparkles aria-hidden="true" className="size-4 text-ember-300" />
-              {improvement ? "Suggest again" : "Suggest improvements"}
-            </Button>
-          ) : null}
-        </div>
-
-        <div className="relative mt-4">
-          {aiStatus.loading ? (
-            <p className="text-sm text-slate-400">
-              Checking whether AI suggestions are available…
-            </p>
-          ) : !aiStatus.available ? (
-            <p className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 text-sm leading-6 text-slate-400">
-              {aiStatus.message ?? AI_OFFLINE_MESSAGE}
-            </p>
-          ) : improveError ? (
-            <div
-              role="alert"
-              className="rounded-2xl border border-ember-300/20 bg-ember-300/[0.06] p-4 text-sm leading-6 text-ember-100"
-            >
-              {improveError}
-            </div>
-          ) : improvement ? (
-            <div className="space-y-5">
-              <p className="text-sm leading-6 text-slate-200">
-                {improvement.content.overview}
-              </p>
-              <div className="grid gap-5 border-t border-white/[0.07] pt-5 md:grid-cols-2">
-                <ImprovementList
-                  title="New features you could add"
-                  items={improvement.content.suggested_features}
-                />
-                <ImprovementList
-                  title="Ways to make it better"
-                  items={improvement.content.improvements}
-                />
-              </div>
-              {improvement.content.suggested_technologies.length > 0 ? (
-                <div className="border-t border-white/[0.07] pt-5">
-                  <h3 className="text-sm font-semibold text-white">
-                    Technologies you could try
-                  </h3>
-                  <ul className="mt-2 flex flex-wrap gap-1.5">
-                    {improvement.content.suggested_technologies.map((tech) => (
-                      <li
-                        key={tech}
-                        className="rounded-full border border-orbit-300/20 bg-orbit-300/[0.07] px-2.5 py-1 text-[11px] font-medium text-orbit-300"
-                      >
-                        {tech}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-              <p className="text-[11px] leading-5 text-slate-500">
-                These are ideas to explore, not part of the original project.
-                Always check the source links above before relying on a detail.
-              </p>
-            </div>
-          ) : (
-            <p className="text-sm leading-6 text-slate-400">
-              Ask for ideas on new features, improvements, and technologies you
-              could try. Nothing is changed in the project details above.
-            </p>
-          )}
-        </div>
-      </section>
     </div>
   );
 }

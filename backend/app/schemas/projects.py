@@ -41,17 +41,72 @@ class AiStatusRead(BaseModel):
     message: str
 
 
+class BlueprintGapItem(BaseModel):
+    """A concrete weakness or missing piece visible from the stored listing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[str, Field(min_length=2, max_length=120)]
+    detail: Annotated[str, Field(min_length=5, max_length=320)]
+
+    @field_validator("title", "detail")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        return _reject_url_text(value, "gap text")
+
+
+class BuildYourOwnStep(BaseModel):
+    """One actionable phase in a student's step-by-step build plan."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    step: Annotated[str, Field(min_length=2, max_length=120)]
+    deliverable: Annotated[str, Field(min_length=5, max_length=320)]
+    tip: Annotated[str, Field(default="", max_length=240)]
+
+    @field_validator("step", "deliverable", "tip")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        return _reject_url_text(value, "build step text")
+
+
+class RelatedProjectIdea(BaseModel):
+    """An original project pivot in a similar or adjacent field."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[str, Field(min_length=2, max_length=120)]
+    field: Annotated[str, Field(min_length=2, max_length=80)]
+    pitch: Annotated[str, Field(min_length=10, max_length=300)]
+    twist: Annotated[str, Field(min_length=5, max_length=240)]
+
+    @field_validator("title", "field", "pitch", "twist")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        return _reject_url_text(value, "related idea text")
+
+
 class ProjectImprovementContent(BaseModel):
-    """Strictly validated AI project suggestions with zero URL/link fields."""
+    """Strictly validated AI build blueprint with zero URL/link fields."""
 
     model_config = ConfigDict(extra="forbid")
 
     overview: Annotated[str, Field(min_length=10, max_length=800)]
-    suggested_features: Annotated[
-        list[Annotated[str, Field(min_length=1, max_length=280)]], Field(min_length=1, max_length=6)
-    ]
+    standout_tip: Annotated[str, Field(default="", max_length=320)]
+    what_it_lacks: Annotated[list[BlueprintGapItem], Field(max_length=5)] = Field(
+        default_factory=list
+    )
     improvements: Annotated[
-        list[Annotated[str, Field(min_length=1, max_length=280)]], Field(min_length=1, max_length=6)
+        list[Annotated[str, Field(min_length=1, max_length=360)]], Field(min_length=1, max_length=6)
+    ]
+    build_your_own: Annotated[list[BuildYourOwnStep], Field(max_length=6)] = Field(
+        default_factory=list
+    )
+    related_project_ideas: Annotated[list[RelatedProjectIdea], Field(max_length=5)] = Field(
+        default_factory=list
+    )
+    suggested_features: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=360)]], Field(min_length=1, max_length=6)
     ]
     suggested_technologies: Annotated[
         list[Annotated[str, Field(min_length=1, max_length=120)]], Field(min_length=1, max_length=8)
@@ -63,7 +118,7 @@ class ProjectImprovementContent(BaseModel):
         _reject_url_keys(data)
         return data
 
-    @field_validator("overview")
+    @field_validator("overview", "standout_tip")
     @classmethod
     def validate_overview(cls, value: str) -> str:
         return _reject_url_text(value, "overview")

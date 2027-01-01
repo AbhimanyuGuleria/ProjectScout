@@ -370,11 +370,13 @@ export const api = {
         `/projects/${encodeURIComponent(projectId)}/views`,
         { method: "POST" },
       ),
-    improve: (projectId: string) =>
-      apiRequest<ProjectImprovement>(
-        `/projects/${encodeURIComponent(projectId)}/improve`,
+    improve: (projectId: string, options?: { refresh?: boolean }) => {
+      const suffix = options?.refresh ? "?refresh=true" : "";
+      return apiRequest<ProjectImprovement>(
+        `/projects/${encodeURIComponent(projectId)}/improve${suffix}`,
         { method: "POST" },
-      ),
+      );
+    },
   },
   savedProjects: {
     list: (signal?: AbortSignal) =>
