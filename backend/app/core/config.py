@@ -160,7 +160,7 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     openai_model: str = Field(default="", max_length=120)
     openai_api_key: SecretStr | None = None
-    gemini_model: str = Field(default="gemini-2.5-flash", max_length=120)
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", max_length=120)
     gemini_api_key: SecretStr | None = None
 
     @model_validator(mode="after")
