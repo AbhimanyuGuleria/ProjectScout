@@ -243,7 +243,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }
 
   const { user, session: sessionInfo } = session;
-  const initials = user.email.slice(0, 2).toUpperCase();
+  const displayName = user.username ? `@${user.username}` : user.email;
+  const initials = (user.username ?? user.email).slice(0, 2).toUpperCase();
   const verified = Boolean(user.email_verified_at);
 
   return (
@@ -327,8 +328,16 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                   className="truncate text-[13px] font-medium text-slate-100"
                   title={user.email}
                 >
-                  {user.email}
+                  {displayName}
                 </p>
+                {user.username ? (
+                  <p
+                    className="truncate text-[11px] text-slate-500"
+                    title={user.email}
+                  >
+                    {user.email}
+                  </p>
+                ) : null}
                 <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
                   <ShieldCheck
                     aria-hidden="true"
@@ -391,7 +400,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
             <span className="inline-flex items-center gap-1.5">
               <CircleCheck aria-hidden="true" className="size-3 text-mint-400/70" />
-              Signed in as {user.email}
+              Signed in as {displayName}
             </span>
             <span className="tracking-wide">
               Real projects · Clear reasons · Optional AI

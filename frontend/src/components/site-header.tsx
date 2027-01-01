@@ -11,9 +11,9 @@ import { Skeleton } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 const NAV_LINKS = [
-  { href: "/#taxonomy", label: "Branches & topics" },
-  { href: "/#principles", label: "Why ProjectScout" },
-  { href: "/#journey", label: "How it works" },
+  { href: "/#principles", label: "Features" },
+  { href: "/#how-it-works", label: "How it works" },
+  { href: "/#taxonomy", label: "Topics" },
 ];
 
 export function SiteHeader() {
@@ -29,7 +29,9 @@ export function SiteHeader() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  const initials = session?.user.email.slice(0, 2).toUpperCase() ?? "";
+  const displayName =
+    session?.user.username ?? session?.user.email.split("@")[0] ?? "";
+  const initials = displayName.slice(0, 2).toUpperCase();
 
   return (
     <header
@@ -92,7 +94,7 @@ export function SiteHeader() {
                   className="size-3.5 text-slate-400 transition group-hover:text-signal-200 sm:hidden"
                 />
                 <span className="hidden max-w-32 truncate text-xs font-medium text-slate-200 lg:inline">
-                  {session.user.email.split("@")[0]}
+                  {displayName}
                 </span>
               </Link>
             </>

@@ -9,11 +9,11 @@ export function BrandMark({ className }: BrandMarkProps) {
     <span
       aria-hidden="true"
       className={cn(
-        "relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-[14px] border border-signal-300/30 bg-gradient-to-br from-signal-400/25 via-ink-800 to-orbit-500/25 text-signal-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_30px_-12px_rgba(56,212,238,0.65)]",
+        "relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-[14px] border border-violet-400/35 bg-gradient-to-br from-violet-500/30 via-[#12121f] to-indigo-500/30 text-violet-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_10px_28px_-10px_rgba(139,92,246,0.65)]",
         className,
       )}
     >
-      <span className="absolute inset-x-1 top-0 h-px bg-gradient-to-r from-transparent via-signal-100/80 to-transparent" />
+      <span className="absolute inset-x-1 top-0 h-px bg-gradient-to-r from-transparent via-violet-200/80 to-transparent" />
       <svg viewBox="0 0 40 40" fill="none" className="size-[72%]">
         <circle
           cx="20"

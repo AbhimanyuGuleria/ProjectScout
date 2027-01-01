@@ -31,18 +31,18 @@ export function NlSearchBox() {
     <form
       onSubmit={handleSubmit}
       noValidate
-      className="glass-panel relative overflow-hidden rounded-3xl p-4 sm:p-5"
+      className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0c0c14]/85 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_20px_50px_-30px_rgba(0,0,0,0.9)] backdrop-blur-xl sm:p-5"
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -right-16 size-56 rounded-full bg-signal-400/[0.09] blur-3xl"
+        className="pointer-events-none absolute -top-24 -right-16 size-56 rounded-full bg-violet-500/[0.12] blur-3xl"
       />
       <div className="relative">
         <label
           htmlFor="landing-nl-query"
           className="text-sm font-medium text-slate-100"
         >
-          Describe the project you want
+          Or type your own search right now
         </label>
         <p
           id="landing-nl-query-hint"

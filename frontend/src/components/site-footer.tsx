@@ -33,18 +33,18 @@ export function SiteFooter() {
               <p className="eyebrow text-slate-500">Explore</p>
               <ul className="mt-4 space-y-2.5 text-sm text-slate-300">
                 <li>
+                  <Link href="/#principles" className="transition hover:text-white">
+                    Features
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/#how-it-works" className="transition hover:text-white">
+                    How it works
+                  </Link>
+                </li>
+                <li>
                   <Link href="/#taxonomy" className="transition hover:text-white">
                     Branches &amp; topics
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/#principles" className="transition hover:text-white">
-                    Why ProjectScout
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/#journey" className="transition hover:text-white">
-                    How it works
                   </Link>
                 </li>
               </ul>

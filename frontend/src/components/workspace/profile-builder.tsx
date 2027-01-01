@@ -7,6 +7,7 @@ import { ArrowLeft } from "lucide-react";
 import { useToast } from "@/components/providers/toast-provider";
 import { buttonClasses } from "@/components/ui/button";
 import { ErrorPanel } from "@/components/ui/state-panel";
+import { AccountUsernameSection } from "@/components/workspace/account-username-section";
 import { BasicsSection } from "@/components/workspace/basics-section";
 import { CompletenessSidebar } from "@/components/workspace/completeness-sidebar";
 import { DomainsSection } from "@/components/workspace/domains-section";
@@ -549,6 +550,8 @@ export function ProfileBuilder() {
 
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_19rem]">
         <div className="min-w-0 space-y-6">
+          <AccountUsernameSection />
+
           <BasicsSection
             taxonomy={taxonomyData}
             draft={draft}
