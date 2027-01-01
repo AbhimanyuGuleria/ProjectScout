@@ -89,7 +89,7 @@ export async function discoverProjects(
   options: DiscoverProjectsOptions = {},
 ): Promise<DiscoveryOutcome> {
   const {
-    limit = 8,
+    limit = 20,
     signal,
     pollIntervalMs = 1500,
     timeoutMs = 90_000,

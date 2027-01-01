@@ -139,9 +139,9 @@ describe("search filter drafts", () => {
       },
     });
 
-    expect(buildSearchRequest("vision", 999, draft).limit).toBe(10);
-    expect(buildSearchRequest("vision", 0, draft).limit).toBe(10);
-    expect(buildSearchRequest("vision", 12.5, draft).limit).toBe(10);
+    expect(buildSearchRequest("vision", 999, draft).limit).toBe(20);
+    expect(buildSearchRequest("vision", 0, draft).limit).toBe(20);
+    expect(buildSearchRequest("vision", 12.5, draft).limit).toBe(20);
     expect(buildSearchRequest("vision", 50, draft).limit).toBe(50);
   });
 

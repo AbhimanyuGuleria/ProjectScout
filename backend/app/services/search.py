@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.connectors.github import is_non_project_github_repo
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.models.enums import SourceName
@@ -496,10 +497,11 @@ async def enqueue_discovery(
     now = datetime.now(UTC)
     digest = hashlib.sha256(request.query.casefold().encode("utf-8")).hexdigest()[:16]
     bucket = now.strftime("%Y%m%d%H")
+    fetch_limit = min(max(request.limit, 20), 30)
     jobs: list[DiscoveryJobRead] = []
     for source, job_type, extra in _DISCOVERY_JOB_SPECS:
-        payload: dict[str, Any] = {"query": request.query, "limit": request.limit, **extra}
-        key = f"discover:{source.value}:{digest}:{request.limit}:{bucket}"
+        payload: dict[str, Any] = {"query": request.query, "limit": fetch_limit, **extra}
+        key = f"discover:{source.value}:{digest}:{fetch_limit}:{bucket}"
         job, _ = await enqueue_job(
             db,
             job_type,
@@ -568,6 +570,24 @@ async def execute_search(
         bundle = bundles.get(candidate.project_id)
         if bundle is None:
             continue
+        # Hide GitHub roadmaps, awesome lists, courses, portfolios, and profile READMEs
+        # that may already exist in the catalog so students only see real projects.
+        if bundle.sources and all(src.source is SourceName.GITHUB for src in bundle.sources):
+            gh_src = bundle.sources[0]
+            attr = gh_src.attribution or {}
+            owner_login = attr.get("owner_login")
+            topics = attr.get("topics")
+            archived = attr.get("archived")
+            if is_non_project_github_repo(
+                title=bundle.project.title,
+                summary=bundle.project.summary,
+                description=bundle.project.description,
+                owner_login=owner_login if isinstance(owner_login, str) else None,
+                topics=topics if isinstance(topics, list) else (),
+                archived=archived if isinstance(archived, bool) else None,
+                stars_count=bundle.project.stars_count,
+            ):
+                continue
         evidence = _build_ranking_evidence(
             bundle,
             now=now,

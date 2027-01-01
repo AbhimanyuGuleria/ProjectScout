@@ -46,7 +46,7 @@ import {
 import type { SearchResponse } from "@/lib/types";
 import { useTaxonomy } from "@/lib/use-taxonomy";
 
-const DISCOVERY_LIMIT = 8;
+const DISCOVERY_LIMIT = 20;
 
 interface SearchErrorState {
   message: string;

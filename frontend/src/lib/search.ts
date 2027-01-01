@@ -20,7 +20,7 @@ export const SEARCH_QUERY_MIN_LENGTH = 2;
 export const SEARCH_QUERY_MAX_LENGTH = 300;
 export const SEARCH_MAX_DOMAINS = 20;
 export const SEARCH_MAX_TECHNOLOGIES = 50;
-export const SEARCH_DEFAULT_LIMIT = 10;
+export const SEARCH_DEFAULT_LIMIT = 20;
 export const SEARCH_LIMIT_OPTIONS = [10, 20, 30, 50] as const;
 
 export interface SearchFilterDraft {

@@ -164,6 +164,165 @@ async def test_github_requests_use_allowlisted_api_and_optional_token() -> None:
     assert sleeps == []
 
 
+def test_github_project_query_strips_conversational_filler_and_adds_quality_qualifiers() -> None:
+    q = github.build_github_project_query(
+        "i am a cse third year student i want to make a uniques AI/ML project "
+        "for my mahine learning subject"
+    )
+    assert '("machine learning" OR "artificial intelligence")' in q
+    assert "archived:false" in q
+    assert "fork:false" in q
+    assert "stars:>=15" in q
+    assert "student" not in q
+    assert "uniques" not in q
+    assert "mahine" not in q
+    assert "subject" not in q
+
+
+@pytest.mark.parametrize(
+    ("title", "summary", "owner", "topics", "archived", "stars", "expected"),
+    [
+        (
+            "markredito/selfstudy-roadmap-ml-ai",
+            "A beginner's roadmap to self studying Machine Learning and AI",
+            "markredito",
+            [],
+            False,
+            260,
+            True,
+        ),
+        (
+            "Qu3tzal/ai-ml-learning-path",
+            "A list of (mostly free) ressources to learn Artificial Intelligence.",
+            "Qu3tzal",
+            [],
+            False,
+            22,
+            True,
+        ),
+        (
+            "revanpadhye/revanpadhye",
+            "Proficient in Java, AIML, Python, SQL",
+            "revanpadhye",
+            [],
+            False,
+            0,
+            True,
+        ),
+        (
+            "AshishVajpayee/VTU-AIML-Lab-Programs",
+            "AI and ML lab programs VTU 18 Scheme",
+            "AshishVajpayee",
+            [],
+            False,
+            65,
+            True,
+        ),
+        (
+            "sindresorhus/awesome-python",
+            "An opinionated list of awesome Python frameworks",
+            "sindresorhus",
+            ["awesome-list"],
+            False,
+            100000,
+            True,
+        ),
+        (
+            "CherryBoy16/Portfolio-16",
+            "A modern and fully responsive developer portfolio built with HTML, CSS.",
+            "CherryBoy16",
+            [],
+            False,
+            0,
+            True,
+        ),
+        (
+            "greyhatguy007/Machine-Learning-Specialization-Coursera",
+            "Contains Solutions and Notes for the Machine Learning Specialization By Stanford",
+            "greyhatguy007",
+            [],
+            False,
+            8233,
+            True,
+        ),
+        (
+            "instillai/machine-learning-course",
+            "Machine Learning Course with Python",
+            "instillai",
+            [],
+            False,
+            7039,
+            True,
+        ),
+        (
+            "rasbt/python-machine-learning-book-3rd-edition",
+            "The Python Machine Learning (3rd edition) book code repository",
+            "rasbt",
+            [],
+            False,
+            5069,
+            True,
+        ),
+        (
+            "MLNLP-World/DeepLearning-MuLi-Notes",
+            "Notes about courses Dive into Deep Learning by Mu Li",
+            "MLNLP-World",
+            [],
+            False,
+            3882,
+            True,
+        ),
+        (
+            "EpistasisLab/tpot",
+            "A Python Automated Machine Learning tool that optimizes ML pipelines.",
+            "EpistasisLab",
+            ["automl", "machine-learning"],
+            False,
+            10058,
+            False,
+        ),
+        (
+            "Lekhana7671/Plant-Disease-Prediction",
+            "Web app that identifies plant diseases through uploaded leaf images.",
+            "Lekhana7671",
+            ["deep-learning"],
+            False,
+            12,
+            False,
+        ),
+        (
+            "org/old-tool",
+            "An archived CLI utility.",
+            "org",
+            [],
+            True,
+            50,
+            True,
+        ),
+    ],
+)
+def test_github_non_project_classifier_filters_roadmaps_and_keeps_real_projects(
+    title: str,
+    summary: str,
+    owner: str,
+    topics: list[str],
+    archived: bool,
+    stars: int,
+    expected: bool,
+) -> None:
+    assert (
+        github.is_non_project_github_repo(
+            title=title,
+            summary=summary,
+            owner_login=owner,
+            topics=topics,
+            archived=archived,
+            stars_count=stars,
+        )
+        is expected
+    )
+
+
 def test_arxiv_feed_fixture_is_normalized_with_provenance() -> None:
     records = arxiv.parse_feed(fixture_text("arxiv_feed.xml"))
 

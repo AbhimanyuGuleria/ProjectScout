@@ -33,6 +33,293 @@ SOURCE_HOSTS = frozenset({"github.com", "www.github.com"})
 
 _REPOSITORY_REF_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 
+_NON_PROJECT_TOPICS = frozenset(
+    {
+        "awesome",
+        "awesome-list",
+        "cheatsheet",
+        "cheat-sheet",
+        "course",
+        "courses",
+        "interview",
+        "interview-prep",
+        "interview-preparation",
+        "interview-questions",
+        "lab-programs",
+        "learning",
+        "learning-path",
+        "learning-resources",
+        "lecture-notes",
+        "notes",
+        "personal-portfolio",
+        "portfolio",
+        "profile",
+        "profile-readme",
+        "reading-list",
+        "resources",
+        "roadmap",
+        "self-study",
+        "study-guide",
+        "tutorial",
+        "tutorials",
+        "workshop",
+    }
+)
+
+_NON_PROJECT_NAME_RE = re.compile(
+    r"(^|[-_./\s])("
+    r"awesome|roadmap|roadmaps|learning[-_\s]?path|self[-_\s]?study|study[-_\s]?guide|"
+    r"cheat[-_\s]?sheet|interview[-_\s]?(prep|questions)|lab[-_\s]?programs?|"
+    r"workshop[-_\s]?archive|lecture[-_\s]?notes?|course[-_\s]?notes?|syllabus|"
+    r"homework|assignments?|100[-_\s]?days[-_\s]?of|free[-_\s]?programming[-_\s]?books|"
+    r"mini[-_\s]?projects?|portfolio|tutorials?|pgp[-_\s]?aiml|bootcamp|"
+    r"resources?|course|courses|coursera|specialization|notes|book|edition|"
+    r"exercises?|solutions?|notebooks?|examples?|in[-_\s]?action|handson|hands[-_\s]?on"
+    r")($|[-_./\s])",
+    re.I,
+)
+
+_NON_PROJECT_TEXT_RE = re.compile(
+    r"\b("
+    r"roadmap|learning\s+path|self[\s-]+study(?:ing)?|study\s+guide|"
+    r"awesome\s+list|curated\s+list|list\s+of\s+(?:mostly\s+)?free|"
+    r"free\s+resources?|collection\s+of\s+(?:free\s+)?resources?|"
+    r"lab\s+programs?|course\s+notes?|lecture\s+notes?|notes\s+about\s+courses?|"
+    r"solutions?\s+and\s+notes?|specialization\s+by|coursera|udemy|edx|pluralsight|udacity|"
+    r"starter\s+files?\s+for|projects?\s+and\s+exercises?|nd\s+program|"
+    r"a\s+list\s+of\s+popular|list\s+of\s+(?:popular\s+)?github\s+projects?|"
+    r"source\s+code\s+for\s+the\s+book|book\s+code\s+repository|textbook|"
+    r"machine\s+learning\s+course|deep\s+learning\s+tutorial|"
+    r"examples?\s+and\s+tutorials?|tutorial[\s-]+style\s+notebooks?|"
+    r"python\s+examples?\s+of\s+popular|python\s+notebooks?\s+with|"
+    r"syllabus|interview\s+(?:prep|preparation|questions)|cheat\s*sheet|"
+    r"personal\s+learning|contains?\s+learnings?|learnings?\s+about|"
+    r"educational\s+workshops?|workshop\s+archive|"
+    r"developer\s+portfolio|personal\s+portfolio|proficient\s+in|"
+    r"case\s+studies\s+and\s+projects|study\s+materials?|"
+    r"complete\s+guide\s+to\s+learn|step[\s-]+by[\s-]+step\s+guide\s+to\s+learn|"
+    r"tutorials?|"
+    r"\u5165\u95e8\u6559\u7a0b|\u5b9e\u6218"
+    r")\b",
+    re.I,
+)
+
+_GITHUB_EXCLUSION_QUALIFIERS = (
+    "-roadmap",
+    "-awesome",
+    "-course",
+    "-tutorial",
+    "-book",
+    "-notes",
+    "-coursera",
+    "-cheatsheet",
+    "-bootcamp",
+)
+
+_GITHUB_QUERY_FILLER_WORDS = frozenset(
+    {
+        "a",
+        "am",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "based",
+        "be",
+        "beginner",
+        "best",
+        "build",
+        "can",
+        "class",
+        "cool",
+        "course",
+        "create",
+        "cse",
+        "do",
+        "ece",
+        "engineering",
+        "final",
+        "find",
+        "first",
+        "for",
+        "fourth",
+        "from",
+        "good",
+        "great",
+        "have",
+        "help",
+        "how",
+        "i",
+        "idea",
+        "ideas",
+        "in",
+        "interesting",
+        "intermediate",
+        "into",
+        "is",
+        "it",
+        "just",
+        "like",
+        "looking",
+        "make",
+        "me",
+        "my",
+        "need",
+        "new",
+        "of",
+        "on",
+        "or",
+        "our",
+        "please",
+        "project",
+        "projects",
+        "related",
+        "second",
+        "sem",
+        "semester",
+        "show",
+        "simple",
+        "some",
+        "something",
+        "student",
+        "students",
+        "study",
+        "subject",
+        "suggest",
+        "that",
+        "the",
+        "third",
+        "this",
+        "to",
+        "topic",
+        "topics",
+        "unique",
+        "uniques",
+        "using",
+        "want",
+        "which",
+        "with",
+        "would",
+        "year",
+    }
+)
+
+_GITHUB_TERM_EXPANSIONS: dict[str, str] = {
+    "ai": "artificial intelligence",
+    "ml": "machine learning",
+    "aiml": "machine learning",
+    "dl": "deep learning",
+    "nlp": "natural language processing",
+    "cv": "computer vision",
+    "mahine": "machine",
+}
+
+
+def is_non_project_github_repo(
+    *,
+    title: str,
+    summary: str | None = None,
+    description: str | None = None,
+    owner_login: str | None = None,
+    topics: tuple[str, ...] | list[str] = (),
+    archived: bool | None = None,
+    stars_count: int | None = None,
+) -> bool:
+    """Return True when a GitHub repo looks like a roadmap, list, course, or profile README."""
+    if archived is True:
+        return True
+
+    repo_name = title.strip()
+    owner = (owner_login or "").strip()
+    if "/" in title:
+        split_owner, split_repo = title.split("/", 1)
+        if not owner:
+            owner = split_owner.strip()
+        repo_name = split_repo.strip()
+
+    # Profile README repos (e.g. username/username) are personal bios, not projects.
+    if owner and repo_name and owner.casefold() == repo_name.casefold():
+        return True
+
+    # Empty description + zero stars gives students nothing actionable to study or build from.
+    text_summary = (summary or "").strip()
+    text_description = (description or "").strip()
+    if not text_summary and not text_description and (stars_count is None or stars_count == 0):
+        return True
+
+    if _NON_PROJECT_NAME_RE.search(repo_name):
+        return True
+
+    topic_set = {topic.strip().casefold() for topic in topics if isinstance(topic, str)}
+    if topic_set & _NON_PROJECT_TOPICS:
+        return True
+
+    combined_text = f"{text_summary} {text_description}".strip()
+    return bool(combined_text and _NON_PROJECT_TEXT_RE.search(combined_text))
+
+
+def is_non_project_record(record: NormalizedSourceRecord) -> bool:
+    """Check whether a normalized GitHub record is non-project learning/profile content."""
+    if record.source is not SourceName.GITHUB:
+        return False
+    attribution = record.attribution or {}
+    owner_login = attribution.get("owner_login")
+    topics = attribution.get("topics")
+    archived = attribution.get("archived")
+    return is_non_project_github_repo(
+        title=record.title,
+        summary=record.summary,
+        description=record.description,
+        owner_login=owner_login if isinstance(owner_login, str) else None,
+        topics=topics if isinstance(topics, list) else (),
+        archived=archived if isinstance(archived, bool) else None,
+        stars_count=record.stars_count,
+    )
+
+
+def build_github_project_query(query: str, *, min_stars: int = 15) -> str:
+    """Turn conversational or noisy queries into a focused real-project GitHub search query."""
+    cleaned = query.replace("/", " ").replace("-", " ")
+    raw_tokens = re.findall(r"[A-Za-z0-9+#.]{2,}", cleaned.casefold())
+
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for token in raw_tokens:
+        if token in _GITHUB_QUERY_FILLER_WORDS:
+            continue
+        mapped = _GITHUB_TERM_EXPANSIONS.get(token, token)
+        for part in mapped.split():
+            if part in _GITHUB_QUERY_FILLER_WORDS or part in seen:
+                continue
+            seen.add(part)
+            expanded.append(part)
+
+    # Collapse huge keyword lists so GitHub's implicit AND doesn't starve real projects.
+    has_ml = "machine" in seen and "learning" in seen
+    has_ai = "artificial" in seen and "intelligence" in seen
+    core_parts: list[str] = []
+    if has_ml and has_ai:
+        core_parts.append('("machine learning" OR "artificial intelligence")')
+        extra = [
+            tok
+            for tok in expanded
+            if tok not in {"machine", "learning", "artificial", "intelligence"}
+        ][:2]
+        core_parts.extend(extra)
+    else:
+        core_parts = expanded[:4]
+
+    if not core_parts:
+        core_parts = raw_tokens[:3] or [normalize_search_query(query)]
+
+    # GitHub Search API caps total query terms; keep exclusions compact and targeted.
+    qualifiers = ["archived:false", "fork:false", *_GITHUB_EXCLUSION_QUALIFIERS]
+    if min_stars > 0:
+        qualifiers.append(f"stars:>={min_stars}")
+    return f"{' '.join(core_parts)} {' '.join(qualifiers)}"
+
 
 def normalize_repository_ref(owner: object, repo: object) -> tuple[str, str]:
     if not isinstance(owner, str) or not isinstance(repo, str):
@@ -198,8 +485,14 @@ async def request_repository_search(
     *,
     limit: int = 10,
     token: str | None = None,
+    project_only: bool = False,
+    min_stars: int = 15,
 ) -> dict[str, Any]:
-    normalized_query = normalize_search_query(query)
+    normalized_query = (
+        build_github_project_query(query, min_stars=min_stars)
+        if project_only
+        else normalize_search_query(query)
+    )
     clean_limit = validate_limit(limit)
     return await http.get_json(
         f"{API_BASE}/search/repositories",

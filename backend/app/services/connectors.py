@@ -626,19 +626,48 @@ async def search_github_repositories(
 ) -> ConnectorOutcome:
     clean_query = normalize_search_query(query)
     clean_limit = validate_limit(limit)
-    params = {"query": clean_query, "limit": clean_limit}
+    fetch_limit = min(max(clean_limit * 2, 30), 60)
+    params = {
+        "query": github.build_github_project_query(clean_query, min_stars=15),
+        "limit": clean_limit,
+        "fetch_limit": fetch_limit,
+        "project_only": True,
+    }
     token = _secret_value(settings.github_token)
 
     async def fetcher() -> dict[str, Any]:
-        return await github.request_repository_search(
+        payload = await github.request_repository_search(
             http,
             clean_query,
-            limit=clean_limit,
+            limit=fetch_limit,
             token=token,
+            project_only=True,
+            min_stars=15,
         )
+        filtered = [
+            record
+            for record in github.parse_repository_search(payload)
+            if not github.is_non_project_record(record)
+        ]
+        # Fall back to no star floor if an ultra-niche query returned too few real repos.
+        if len(filtered) < min(clean_limit, 4):
+            broader = await github.request_repository_search(
+                http,
+                clean_query,
+                limit=fetch_limit,
+                token=token,
+                project_only=True,
+                min_stars=0,
+            )
+            return broader
+        return payload
 
     def parse_results(payload: dict[str, Any]) -> list[NormalizedSourceRecord]:
-        return github.parse_repository_search(payload)[:clean_limit]
+        return [
+            record
+            for record in github.parse_repository_search(payload)
+            if not github.is_non_project_record(record)
+        ][:clean_limit]
 
     cached = await get_or_fetch_parsed(
         db,
