@@ -1,10 +1,11 @@
 """Request and response models for hybrid search and ranked results."""
 
+import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import (
     DifficultyLevel,
@@ -12,6 +13,28 @@ from app.models.enums import (
     HardwareLevel,
     SourceName,
 )
+
+_URL_TEXT_PATTERN = re.compile(r"(https?://|www\.)", re.I)
+_FORBIDDEN_KEY_PATTERN = re.compile(r"(^|_)(url|uri|href|link|website|homepage)s?($|_)", re.I)
+
+
+def _reject_idea_urls(data: Any) -> Any:
+    if isinstance(data, dict):
+        for key, val in data.items():
+            if isinstance(key, str) and _FORBIDDEN_KEY_PATTERN.search(key):
+                raise ValueError(f"AI output must not include URL/link field {key!r}.")
+            _reject_idea_urls(val)
+    elif isinstance(data, list):
+        for item in data:
+            _reject_idea_urls(item)
+    return data
+
+
+def _clean_no_url_text(value: str, field_name: str) -> str:
+    cleaned = value.strip()
+    if _URL_TEXT_PATTERN.search(cleaned):
+        raise ValueError(f"{field_name} must not contain external URLs.")
+    return cleaned
 
 
 class SearchFilters(BaseModel):
@@ -211,3 +234,61 @@ class SearchResponse(BaseModel):
     fallback_notice: str | None = None
     results: list[SearchResultRead]
     created_at: datetime
+
+
+class ProjectIdeasRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: Annotated[str, Field(min_length=2, max_length=300)]
+    count: Annotated[int, Field(ge=3, le=6)] = 5
+
+    @field_validator("query")
+    @classmethod
+    def normalize_query(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if len(normalized) < 2:
+            raise ValueError("Search query must be at least 2 characters long.")
+        return normalized
+
+
+class ProjectIdeaItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[str, Field(min_length=3, max_length=90)]
+    pitch: Annotated[str, Field(min_length=12, max_length=260)]
+    difficulty: Literal["beginner", "intermediate", "advanced"]
+    estimated_time: Annotated[str, Field(min_length=3, max_length=40)]
+    core_stack: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=40)]],
+        Field(min_length=1, max_length=5),
+    ]
+    first_step: Annotated[str, Field(min_length=8, max_length=200)]
+
+    @field_validator("title", "pitch", "estimated_time", "first_step")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        return _clean_no_url_text(value, "idea text")
+
+    @field_validator("core_stack")
+    @classmethod
+    def validate_stack(cls, value: list[str]) -> list[str]:
+        return [_clean_no_url_text(item, "stack item") for item in value]
+
+
+class ProjectIdeasContent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ideas: Annotated[list[ProjectIdeaItem], Field(min_length=1, max_length=6)]
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_urls(cls, data: Any) -> Any:
+        return _reject_idea_urls(data)
+
+
+class ProjectIdeasResponse(BaseModel):
+    query: str
+    ideas: list[ProjectIdeaItem]
+    provider: str
+    model: str
+    generated_at: datetime

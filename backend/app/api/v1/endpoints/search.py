@@ -8,10 +8,17 @@ from app.api.deps import CsrfAuthDep, CurrentAuthDep, DbSessionDep, SettingsDep
 from app.schemas.search import (
     DiscoveryRequest,
     DiscoveryResponse,
+    ProjectIdeasRequest,
+    ProjectIdeasResponse,
     SearchRequest,
     SearchResponse,
 )
-from app.services.search import enqueue_discovery, execute_search, get_search
+from app.services.search import (
+    enqueue_discovery,
+    execute_search,
+    generate_search_ideas,
+    get_search,
+)
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -43,6 +50,27 @@ async def run_search(
     settings: SettingsDep,
 ) -> SearchResponse:
     return await execute_search(db, settings, auth.user.id, payload)
+
+
+@router.post(
+    "/ideas",
+    response_model=ProjectIdeasResponse,
+    summary="Generate original student project ideas tailored to a search query",
+)
+async def create_search_ideas(
+    payload: ProjectIdeasRequest,
+    auth: CsrfAuthDep,
+    db: DbSessionDep,
+    settings: SettingsDep,
+    refresh: bool = False,
+) -> ProjectIdeasResponse:
+    return await generate_search_ideas(
+        db,
+        settings,
+        auth.user.id,
+        payload,
+        refresh=refresh,
+    )
 
 
 @router.get(

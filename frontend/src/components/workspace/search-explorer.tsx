@@ -15,6 +15,7 @@ import {
 
 import { Button, buttonClasses } from "@/components/ui/button";
 import { EmptyPanel, ErrorPanel } from "@/components/ui/state-panel";
+import { ProjectIdeasColumn } from "@/components/workspace/project-ideas-column";
 import { SearchFilterPanel } from "@/components/workspace/search-filter-panel";
 import { SearchResultCard } from "@/components/workspace/search-result-card";
 import {
@@ -540,7 +541,8 @@ export function SearchExplorer() {
           />
         </div>
       ) : response ? (
-        <section aria-label="Search results" className="space-y-4">
+        <section aria-label="Search results" className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="min-w-0 space-y-4">
           {discoveryNotice ? (
             <div
               role="status"
@@ -742,6 +744,16 @@ export function SearchExplorer() {
               );
             })()
           )}
+          </div>
+
+          <ProjectIdeasColumn
+            key={searchedLabel || response.query}
+            query={searchedLabel || response.query}
+            onSearchIdea={(ideaText) => {
+              setQuery(ideaText);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
         </section>
       ) : (
         <section className="glass-panel rounded-3xl p-6">

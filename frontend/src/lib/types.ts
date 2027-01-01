@@ -334,6 +334,23 @@ export interface RetrievalInfo {
   degraded_reason: string | null;
 }
 
+export interface ProjectIdeaItem {
+  title: string;
+  pitch: string;
+  difficulty: DifficultyLevel;
+  estimated_time: string;
+  core_stack: string[];
+  first_step: string;
+}
+
+export interface ProjectIdeasResponse {
+  query: string;
+  ideas: ProjectIdeaItem[];
+  provider: string;
+  model: string;
+  generated_at: string;
+}
+
 export interface SearchResponse {
   query_id: string;
   query: string;

@@ -17,6 +17,7 @@ import type {
   ProfileOverview,
   ProfileUpdate,
   ProjectDetail,
+  ProjectIdeasResponse,
   ProjectImprovement,
   ProjectView,
   Roadmap,
@@ -368,6 +369,17 @@ export const api = {
         body: payload,
         signal,
       }),
+    ideas: (
+      input: { query: string; count?: number },
+      options?: { refresh?: boolean; signal?: AbortSignal },
+    ) => {
+      const suffix = options?.refresh ? "?refresh=true" : "";
+      return apiRequest<ProjectIdeasResponse>(`/search/ideas${suffix}`, {
+        method: "POST",
+        body: input,
+        signal: options?.signal,
+      });
+    },
     get: (queryId: string, signal?: AbortSignal) =>
       apiRequest<SearchResponse>(`/search/${encodeURIComponent(queryId)}`, {
         signal,

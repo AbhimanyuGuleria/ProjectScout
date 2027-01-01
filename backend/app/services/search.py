@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -40,6 +42,8 @@ from app.schemas.search import (
     DiscoveryResponse,
     KeywordEvidenceRead,
     ProjectEnrichmentRead,
+    ProjectIdeasRequest,
+    ProjectIdeasResponse,
     RetrievalInfoRead,
     ScoreBreakdownRead,
     SearchFilters,
@@ -51,8 +55,17 @@ from app.schemas.search import (
     SourceRead,
     TagRead,
 )
+from app.services.ai import (
+    IDEAS_PROMPT_VERSION,
+    AiError,
+    AiProvider,
+    build_search_ideas_prompts,
+    generate_and_validate_search_ideas,
+    get_ai_provider,
+)
 from app.services.embeddings import get_embedding_provider
 from app.services.jobs import enqueue_job
+from app.services.profile import get_profile_overview
 from app.services.ranking import (
     KeywordMatch,
     ProfilePreferences,
@@ -793,6 +806,131 @@ async def execute_search(
         results=result_rows,
         created_at=search_query.created_at,
     )
+
+
+_IDEAS_CACHE_TTL_SECONDS = 24 * 60 * 60
+_IDEAS_CACHE_MAX_ENTRIES = 256
+_IDEAS_CACHE: dict[str, tuple[float, ProjectIdeasResponse]] = {}
+_IDEAS_RATE_SCOPE = "search_ideas"
+
+
+async def _load_student_ideas_context(
+    db: AsyncSession,
+    user_id: UUID,
+) -> dict[str, Any] | None:
+    overview = await get_profile_overview(db, user_id)
+    data: dict[str, Any] = {}
+    if overview.profile is not None:
+        profile = overview.profile
+        if profile.study_level is not None:
+            data["study_level"] = profile.study_level.value
+        if profile.learning_goals:
+            data["learning_goals"] = profile.learning_goals[:300]
+        if profile.preferred_difficulty is not None:
+            data["preferred_difficulty"] = profile.preferred_difficulty.value
+        if profile.available_duration is not None:
+            data["available_duration"] = profile.available_duration.value
+        if profile.available_hardware is not None:
+            data["available_hardware"] = profile.available_hardware.value
+        if profile.weekly_hours is not None:
+            data["weekly_hours"] = profile.weekly_hours
+    if overview.skills:
+        data["skills"] = [
+            f"{item.skill.name} ({item.proficiency.value})"
+            for item in overview.skills[:15]
+        ]
+    if overview.domains:
+        data["target_domains"] = [domain.name for domain in overview.domains[:10]]
+    return data or None
+
+
+async def generate_search_ideas(
+    db: AsyncSession,
+    settings: Settings,
+    user_id: UUID,
+    request: ProjectIdeasRequest,
+    *,
+    provider: AiProvider | None = None,
+    refresh: bool = False,
+) -> ProjectIdeasResponse:
+    """Brainstorm original, tailored project ideas for a student's search query."""
+    ai_provider = provider if provider is not None else get_ai_provider(settings)
+    if ai_provider.name == "disabled":
+        raise AppError(
+            code="AI_DISABLED",
+            message=(
+                "AI project ideas are not switched on for this server yet. "
+                "Searching real projects still works without them."
+            ),
+            status_code=503,
+        )
+
+    student_profile = await _load_student_ideas_context(db, user_id)
+    cache_raw = json.dumps(
+        {
+            "query": request.query.casefold(),
+            "count": request.count,
+            "profile": student_profile,
+            "provider": ai_provider.name,
+            "model": ai_provider.model,
+            "prompt_version": IDEAS_PROMPT_VERSION,
+        },
+        sort_keys=True,
+        ensure_ascii=True,
+    )
+    cache_key = hashlib.sha256(cache_raw.encode("utf-8")).hexdigest()
+    if not refresh:
+        cached = _IDEAS_CACHE.get(cache_key)
+        if cached is not None:
+            expires_at, cached_response = cached
+            if time.monotonic() < expires_at:
+                return cached_response
+            _IDEAS_CACHE.pop(cache_key, None)
+
+    if settings.rate_limit_enabled:
+        await consume_rate_limits(
+            db,
+            [
+                user_rate_rule(
+                    scope=_IDEAS_RATE_SCOPE,
+                    user_id=user_id,
+                    limit=max(settings.summary_rate_limit_requests, 20),
+                    window_seconds=settings.summary_rate_limit_window_seconds,
+                )
+            ],
+        )
+
+    system_prompt, user_prompt = build_search_ideas_prompts(
+        query=request.query,
+        count=request.count,
+        student_profile=student_profile,
+        max_context_chars=settings.ai_max_context_chars,
+    )
+    try:
+        validated = await generate_and_validate_search_ideas(
+            ai_provider,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
+    except AiError as exc:
+        raise AppError(
+            code=exc.code,
+            message=exc.message,
+            status_code=exc.status_code,
+        ) from exc
+
+    response = ProjectIdeasResponse(
+        query=request.query,
+        ideas=validated.content.ideas,
+        provider=validated.provider,
+        model=validated.model,
+        generated_at=datetime.now(UTC),
+    )
+    if len(_IDEAS_CACHE) >= _IDEAS_CACHE_MAX_ENTRIES:
+        oldest_key = min(_IDEAS_CACHE, key=lambda key: _IDEAS_CACHE[key][0])
+        _IDEAS_CACHE.pop(oldest_key, None)
+    _IDEAS_CACHE[cache_key] = (time.monotonic() + _IDEAS_CACHE_TTL_SECONDS, response)
+    return response
 
 
 async def get_search(
