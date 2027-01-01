@@ -458,6 +458,80 @@ def _build_match_reasons(
     return reasons[:4]
 
 
+def _entry_primary_source(bundle: _ProjectBundle) -> str:
+    """Bucket key for source diversity (prefers multi-source/rare sources over GitHub)."""
+    source_names = {src.source for src in bundle.sources}
+    if SourceName.ARXIV in source_names:
+        return SourceName.ARXIV.value
+    if SourceName.HUGGINGFACE in source_names:
+        return SourceName.HUGGINGFACE.value
+    if SourceName.GITHUB in source_names:
+        return SourceName.GITHUB.value
+    return "other"
+
+
+def balance_results_by_source(
+    ranked_entries: list[tuple[float, float, str, RankedProject, _ProjectBundle]],
+    *,
+    limit: int,
+    min_score_ratio: float = 0.55,
+) -> list[tuple[float, float, str, RankedProject, _ProjectBundle]]:
+    """Pick a balanced mix of sources via round-robin, then keep strictly score-sorted order.
+
+    Only candidates whose final_score is at least ``min_score_ratio * top_score``
+    are eligible for diversity seats, so irrelevant matches are never forced in.
+    """
+    if limit <= 0 or len(ranked_entries) <= limit:
+        return ranked_entries[: max(0, limit)]
+
+    top_score = -ranked_entries[0][0]
+    min_score = top_score * min_score_ratio if top_score > 0 else 0.0
+
+    buckets: dict[str, list[tuple[float, float, str, RankedProject, _ProjectBundle]]] = {}
+    overflow: list[tuple[float, float, str, RankedProject, _ProjectBundle]] = []
+    for entry in ranked_entries:
+        score = -entry[0]
+        if score >= min_score:
+            buckets.setdefault(_entry_primary_source(entry[4]), []).append(entry)
+        else:
+            overflow.append(entry)
+
+    if len(buckets) <= 1:
+        return ranked_entries[:limit]
+
+    # Visit sources in order of their strongest matching item.
+    bucket_order = sorted(
+        buckets.keys(),
+        key=lambda key: (buckets[key][0][0], buckets[key][0][1], buckets[key][0][2]),
+    )
+    cursors = {key: 0 for key in bucket_order}
+    selected: list[tuple[float, float, str, RankedProject, _ProjectBundle]] = []
+
+    while len(selected) < limit:
+        progressed = False
+        for key in bucket_order:
+            idx = cursors[key]
+            items = buckets[key]
+            if idx < len(items):
+                selected.append(items[idx])
+                cursors[key] = idx + 1
+                progressed = True
+                if len(selected) >= limit:
+                    break
+        if not progressed:
+            break
+
+    # If eligible buckets didn't fill the limit, fill remaining slots by score.
+    if len(selected) < limit:
+        for entry in overflow:
+            selected.append(entry)
+            if len(selected) >= limit:
+                break
+
+    selected.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+    return selected
+
+
 def _retrieval_info(embedding_model: str | None) -> RetrievalInfoRead:
     if embedding_model is not None:
         return RetrievalInfoRead(mode="hybrid", degraded_reason=None)
@@ -616,7 +690,7 @@ async def execute_search(
             )
         )
     ranked_entries.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
-    selected = ranked_entries[: request.limit]
+    selected = balance_results_by_source(ranked_entries, limit=request.limit)
 
     search_query = SearchQuery(
         user_id=user_id,
