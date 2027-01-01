@@ -134,10 +134,18 @@ class Settings(BaseSettings):
             "cybersecurity python",
             "fullstack web nextjs",
             "iot esp32",
+            "mechanical cad",
+            "civil structural analysis",
+            "power grid solar",
+            "vlsi fpga verilog",
+            "biomedical ecg eeg",
+            "remote sensing gis",
+            "environmental climate",
+            "blockchain solidity",
+            "convex optimization",
             "healthcare medical ai",
             "fintech analytics python",
             "robotics ros2",
-            "climate agriculture prediction",
         ]
     )
 
