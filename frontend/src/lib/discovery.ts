@@ -91,7 +91,7 @@ export async function discoverProjects(
   const {
     limit = 20,
     signal,
-    pollIntervalMs = 1500,
+    pollIntervalMs = 750,
     timeoutMs = 90_000,
     onProgress,
   } = options;

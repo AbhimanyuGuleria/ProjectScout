@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import os
 import socket
 import time
@@ -32,6 +33,7 @@ from app.services import connectors as connector_service
 from app.services import embeddings as embedding_service
 from app.services import enrichment as enrichment_service
 from app.services.embeddings import EmbeddingError, get_embedding_provider
+from app.services.jobs import enqueue_job
 
 logger = structlog.get_logger("projectscout.worker")
 
@@ -309,15 +311,20 @@ async def _postprocess_discovered_projects(
         logger.exception("worker.discovery_enrichment_failed")
         result["enrichment"] = {"error": "ENRICHMENT_FAILED"}
     try:
-        provider = get_embedding_provider(settings)
-        embeddings = await embedding_service.backfill_project_embeddings(
+        sorted_ids = sorted(str(pid) for pid in project_ids)
+        digest = hashlib.sha256(",".join(sorted_ids).encode("utf-8")).hexdigest()[:16]
+        embed_job, created = await enqueue_job(
             session,
-            settings,
-            provider,
-            project_ids=project_ids,
-            limit=len(project_ids),
+            "embedding_backfill",
+            {"project_ids": sorted_ids, "limit": len(sorted_ids), "force": False},
+            idempotency_key=f"embed-discover:{digest}",
+            priority=-10,
         )
-        result["embeddings"] = {"embedded": embeddings.embedded, "skipped": embeddings.skipped}
+        result["embeddings"] = {
+            "queued_job_id": str(embed_job.id),
+            "queued": created,
+            "count": len(sorted_ids),
+        }
     except EmbeddingError as exc:
         await session.rollback()
         logger.warning(
@@ -604,6 +611,23 @@ async def run_worker_once(
     return True
 
 
+async def _prewarm_worker_embeddings(settings: Settings) -> None:
+    started = time.monotonic()
+    try:
+        provider = get_embedding_provider(settings)
+        await asyncio.to_thread(provider.embed_query, "project scout warmup")
+        logger.info(
+            "worker.embedding_prewarmed",
+            model=provider.config_key,
+            duration_ms=round((time.monotonic() - started) * 1000, 1),
+        )
+    except Exception as exc:
+        logger.warning(
+            "worker.embedding_prewarm_failed",
+            error_type=type(exc).__name__,
+        )
+
+
 async def run_worker(
     *,
     settings: Settings | None = None,
@@ -621,6 +645,7 @@ async def run_worker(
         environment=active_settings.app_env,
         worker_id=worker_id,
     )
+    prewarm_task = asyncio.create_task(_prewarm_worker_embeddings(active_settings))
     try:
         while stop_event is None or not stop_event.is_set():
             worked = False
@@ -660,6 +685,10 @@ async def run_worker(
             if not worked:
                 await asyncio.sleep(active_settings.worker_poll_interval_seconds)
     finally:
+        if not prewarm_task.done():
+            prewarm_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await prewarm_task
         await http.aclose()
         await dispose_engine()
 

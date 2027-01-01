@@ -111,7 +111,7 @@ class Settings(BaseSettings):
     huggingface_rate_limit_window_seconds: int = Field(default=60, ge=1)
 
     # Worker claiming, leasing, heartbeat, and retry backoff.
-    worker_poll_interval_seconds: float = Field(default=2.0, ge=0.1, le=60)
+    worker_poll_interval_seconds: float = Field(default=0.5, ge=0.1, le=60)
     worker_lease_seconds: int = Field(default=120, ge=10, le=3600)
     worker_heartbeat_seconds: int = Field(default=30, ge=5, le=3600)
     worker_retry_backoff_seconds: int = Field(default=30, ge=0, le=3600)
