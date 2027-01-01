@@ -509,6 +509,11 @@ def classify_bundle_result(
     if SourceName.ARXIV in source_names:
         return ("related", "Research paper")
     if SourceName.HUGGINGFACE in source_names:
+        hf_src = next(src for src in bundle.sources if src.source is SourceName.HUGGINGFACE)
+        resource_type = (hf_src.attribution or {}).get("resource_type")
+        external_id = str(getattr(hf_src, "external_id", "") or "")
+        if resource_type == "space" or external_id.startswith("space:"):
+            return ("related", "Interactive Space")
         return ("related", "Model or dataset")
     return ("project", None)
 
@@ -600,7 +605,9 @@ def _persisted_filters(filters: SearchFilters) -> dict[str, Any]:
 _DISCOVERY_JOB_SPECS: tuple[tuple[SourceName, str, dict[str, Any]], ...] = (
     (SourceName.GITHUB, "github_search", {}),
     (SourceName.ARXIV, "arxiv_search", {}),
+    (SourceName.HUGGINGFACE, "huggingface_search", {"resource": "space"}),
     (SourceName.HUGGINGFACE, "huggingface_search", {"resource": "model"}),
+    (SourceName.HUGGINGFACE, "huggingface_search", {"resource": "dataset"}),
 )
 
 
@@ -626,11 +633,12 @@ async def enqueue_discovery(
     now = datetime.now(UTC)
     digest = hashlib.sha256(request.query.casefold().encode("utf-8")).hexdigest()[:16]
     bucket = now.strftime("%Y%m%d%H")
-    fetch_limit = min(max(request.limit, 20), 30)
+    fetch_limit = min(max(request.limit, 25), 50)
     jobs: list[DiscoveryJobRead] = []
     for source, job_type, extra in _DISCOVERY_JOB_SPECS:
         payload: dict[str, Any] = {"query": request.query, "limit": fetch_limit, **extra}
-        key = f"discover:{source.value}:{digest}:{fetch_limit}:{bucket}"
+        resource_tag = str(extra.get("resource", "default"))
+        key = f"discover:{source.value}:{resource_tag}:{digest}:{fetch_limit}:{bucket}"
         job, _ = await enqueue_job(
             db,
             job_type,

@@ -626,7 +626,7 @@ async def search_github_repositories(
 ) -> ConnectorOutcome:
     clean_query = normalize_search_query(query)
     clean_limit = validate_limit(limit)
-    fetch_limit = min(max(clean_limit * 2, 30), 60)
+    fetch_limit = min(max(clean_limit * 4, 80), 100)
     params = {
         "query": github.build_github_project_query(clean_query, min_stars=15),
         "limit": clean_limit,
@@ -742,10 +742,17 @@ async def search_arxiv_papers(
 ) -> ConnectorOutcome:
     clean_query = normalize_search_query(query)
     clean_limit = validate_limit(limit)
-    params = {"query": clean_query, "limit": clean_limit}
+    params = {"query": arxiv.build_arxiv_search_query(clean_query), "limit": clean_limit}
 
     async def fetcher() -> dict[str, Any]:
-        return {"content": await arxiv.request_search(http, clean_query, limit=clean_limit)}
+        return {
+            "content": await arxiv.request_search(
+                http,
+                clean_query,
+                limit=clean_limit,
+                smart_query=True,
+            )
+        }
 
     def parse_feed_payload(payload: dict[str, Any]) -> list[NormalizedSourceRecord]:
         content = payload.get("content")

@@ -117,6 +117,14 @@ def test_classify_bundle_result_distinguishes_projects_papers_and_collections() 
 
     assert classify_bundle_result(
         _bundle(
+            "org/demo-app",
+            "Interactive web demo app.",
+            [(SourceName.HUGGINGFACE, {"resource_type": "space"})],
+        )
+    ) == ("related", "Interactive Space")
+
+    assert classify_bundle_result(
+        _bundle(
             "user/user",
             "Proficient in Python and ML.",
             [(SourceName.GITHUB, {"owner_login": "user", "topics": []})],

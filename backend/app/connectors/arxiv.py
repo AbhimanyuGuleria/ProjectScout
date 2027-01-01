@@ -288,18 +288,71 @@ async def fetch_papers(http: ConnectorHttpClient, ids: object) -> list[Normalize
     return parse_feed(await request_papers(http, ids))
 
 
+_ARXIV_FILLER_WORDS = frozenset(
+    {
+        "a", "am", "an", "and", "are", "as", "at", "based", "beginner", "best",
+        "build", "can", "class", "cool", "course", "create", "cse", "ece",
+        "engineering", "final", "find", "first", "for", "fourth", "from", "good",
+        "great", "help", "how", "i", "idea", "ideas", "in", "intermediate", "into",
+        "is", "it", "just", "like", "looking", "make", "me", "my", "need", "new",
+        "of", "on", "or", "our", "please", "project", "projects", "related",
+        "second", "sem", "semester", "show", "simple", "some", "something",
+        "student", "students", "study", "subject", "suggest", "that", "the",
+        "third", "this", "to", "topic", "unique", "uniques", "using", "want",
+        "with", "would", "year",
+    }
+)
+
+_ARXIV_TERM_EXPANSIONS: dict[str, str] = {
+    "ai": "artificial intelligence",
+    "ml": "machine learning",
+    "aiml": "machine learning",
+    "dl": "deep learning",
+    "nlp": "natural language processing",
+    "cv": "computer vision",
+    "mahine": "machine",
+}
+
+
+def build_arxiv_search_query(query: str) -> str:
+    """Build a clean, high-recall arXiv Atom search_query expression."""
+    cleaned = query.replace("/", " ").replace("-", " ")
+    raw_tokens = re.findall(r"[A-Za-z0-9]{2,}", cleaned.casefold())
+    terms: list[str] = []
+    seen: set[str] = set()
+    for token in raw_tokens:
+        if token in _ARXIV_FILLER_WORDS:
+            continue
+        expanded = _ARXIV_TERM_EXPANSIONS.get(token, token)
+        if expanded in seen:
+            continue
+        seen.add(expanded)
+        terms.append(expanded)
+    if not terms:
+        return f"all:{normalize_search_query(query)}"
+    selected = terms[:4]
+    clauses = [f'all:"{term}"' if " " in term else f"all:{term}" for term in selected]
+    joiner = " AND " if len(clauses) <= 2 else " OR "
+    return joiner.join(clauses)
+
+
 async def request_search(
     http: ConnectorHttpClient,
     query: str,
     *,
     limit: int = 10,
+    smart_query: bool = False,
 ) -> str:
-    normalized_query = normalize_search_query(query)
+    normalized_query = (
+        build_arxiv_search_query(query)
+        if smart_query
+        else f"all:{normalize_search_query(query)}"
+    )
     clean_limit = validate_limit(limit)
     return await request_feed(
         http,
         params={
-            "search_query": f"all:{normalized_query}",
+            "search_query": normalized_query,
             "start": 0,
             "max_results": clean_limit,
             "sortBy": "relevance",

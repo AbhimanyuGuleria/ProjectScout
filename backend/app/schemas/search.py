@@ -86,7 +86,7 @@ class DiscoveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: Annotated[str, Field(min_length=2, max_length=300)]
-    limit: Annotated[int, Field(ge=1, le=20)] = 8
+    limit: Annotated[int, Field(ge=1, le=50)] = 25
 
     @field_validator("query", mode="before")
     @classmethod

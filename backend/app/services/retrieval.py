@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -166,6 +167,33 @@ def _hard_filter_conditions(filters: RetrievalFilters) -> list[ColumnElement[boo
     return conditions
 
 
+_FTS_STOPWORDS = frozenset(
+    {
+        "a", "am", "an", "and", "are", "as", "at", "based", "be", "build", "can",
+        "cse", "do", "ece", "find", "for", "from", "good", "help", "how", "i",
+        "idea", "ideas", "in", "into", "is", "it", "just", "like", "looking",
+        "make", "me", "my", "need", "new", "of", "on", "or", "our", "please",
+        "project", "projects", "related", "show", "some", "something", "student",
+        "students", "subject", "suggest", "that", "the", "third", "this", "to",
+        "unique", "uniques", "using", "want", "what", "which", "with", "would",
+        "year",
+    }
+)
+
+
+def _broad_or_tsquery_text(query_text: str) -> str | None:
+    """Safely build an OR tsquery string from alphanumeric content tokens."""
+    tokens = [
+        tok
+        for tok in re.findall(r"[a-z0-9]{2,}", query_text.casefold())
+        if tok not in _FTS_STOPWORDS
+    ]
+    unique = list(dict.fromkeys(tokens))[:12]
+    if len(unique) < 2:
+        return None
+    return " | ".join(unique)
+
+
 async def _keyword_candidates(
     db: AsyncSession,
     *,
@@ -189,6 +217,31 @@ async def _keyword_candidates(
         parsed_id = project_id if isinstance(project_id, UUID) else UUID(str(project_id))
         ids.append(parsed_id)
         relevances[parsed_id] = float(rank_value)
+
+    # Broaden multi-term / conversational queries with OR matching when strict
+    # websearch_to_tsquery (implicit AND) returns too few candidates.
+    if len(ids) < min(limit, 20):
+        or_expr = _broad_or_tsquery_text(query_text)
+        if or_expr is not None:
+            or_tsquery = func.to_tsquery(_ENGLISH_REGCONFIG, or_expr)
+            or_rank = func.ts_rank_cd(Project.search_vector, or_tsquery)
+            or_stmt = (
+                select(Project.id, or_rank.label("rank"))
+                .where(Project.search_vector.op("@@")(or_tsquery))
+                .where(*conditions)
+                .order_by(or_rank.desc(), Project.id.asc())
+                .limit(limit)
+            )
+            seen = set(ids)
+            for project_id, rank_value in (await db.execute(or_stmt)).all():
+                parsed_id = project_id if isinstance(project_id, UUID) else UUID(str(project_id))
+                if parsed_id in seen:
+                    continue
+                seen.add(parsed_id)
+                ids.append(parsed_id)
+                relevances[parsed_id] = float(rank_value) * 0.8
+                if len(ids) >= limit:
+                    break
     return ids, relevances
 
 

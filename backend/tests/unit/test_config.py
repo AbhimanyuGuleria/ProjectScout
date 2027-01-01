@@ -249,9 +249,9 @@ def test_retrieval_and_embedding_defaults_and_bounds() -> None:
     assert settings.embedding_device == "cpu"
     assert settings.embedding_batch_size == 32
     assert settings.embedding_max_document_chars == 6000
-    assert settings.search_vector_candidates == 60
-    assert settings.search_keyword_candidates == 60
-    assert settings.search_candidate_pool_limit == 100
+    assert settings.search_vector_candidates == 100
+    assert settings.search_keyword_candidates == 100
+    assert settings.search_candidate_pool_limit == 150
     assert settings.search_rrf_k == 60
     assert settings.search_rate_limit_requests == 30
     assert settings.search_rate_limit_window_seconds == 60

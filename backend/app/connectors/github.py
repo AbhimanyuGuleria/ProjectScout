@@ -135,17 +135,6 @@ _NON_PROJECT_TEXT_RE = re.compile(
     re.I,
 )
 
-_GITHUB_EXCLUSION_QUALIFIERS = (
-    "-roadmap",
-    "-awesome",
-    "-course",
-    "-tutorial",
-    "-book",
-    "-notes",
-    "-coursera",
-    "-cheatsheet",
-    "-bootcamp",
-)
 
 _GITHUB_QUERY_FILLER_WORDS = frozenset(
     {
@@ -154,6 +143,8 @@ _GITHUB_QUERY_FILLER_WORDS = frozenset(
         "an",
         "and",
         "any",
+        "app",
+        "apps",
         "are",
         "as",
         "at",
@@ -373,16 +364,17 @@ def build_github_project_query(query: str, *, min_stars: int = 15) -> str:
             tok
             for tok in expanded
             if tok not in {"machine", "learning", "artificial", "intelligence"}
-        ][:2]
+        ][:1]
         core_parts.extend(extra)
     else:
-        core_parts = expanded[:4]
+        core_parts = expanded[:3]
 
     if not core_parts:
         core_parts = raw_tokens[:3] or [normalize_search_query(query)]
 
-    # GitHub Search API caps total query terms; keep exclusions compact and targeted.
-    qualifiers = ["archived:false", "fork:false", *_GITHUB_EXCLUSION_QUALIFIERS]
+    # Keep GitHub Search API operators compact so GitHub never drops valid matches
+    # (our Python classifier handles roadmaps, courses, books, and lists locally).
+    qualifiers = ["archived:false", "fork:false"]
     if min_stars > 0:
         qualifiers.append(f"stars:>={min_stars}")
     return f"{' '.join(core_parts)} {' '.join(qualifiers)}"
@@ -560,7 +552,7 @@ async def request_repository_search(
         if project_only
         else normalize_search_query(query)
     )
-    clean_limit = validate_limit(limit)
+    clean_limit = validate_limit(limit, max_limit=100)
     return await http.get_json(
         f"{API_BASE}/search/repositories",
         params={"q": normalized_query, "per_page": clean_limit},
@@ -575,6 +567,6 @@ async def search_repositories(
     limit: int = 10,
     token: str | None = None,
 ) -> list[NormalizedSourceRecord]:
-    clean_limit = validate_limit(limit)
+    clean_limit = validate_limit(limit, max_limit=100)
     payload = await request_repository_search(http, query, limit=clean_limit, token=token)
     return parse_repository_search(payload)[:clean_limit]

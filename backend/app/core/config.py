@@ -133,9 +133,9 @@ class Settings(BaseSettings):
     embedding_max_document_chars: int = Field(default=6000, ge=500, le=20000)
 
     # Hybrid retrieval, RRF, and weighted ranking (Phase 5).
-    search_vector_candidates: int = Field(default=60, ge=1, le=200)
-    search_keyword_candidates: int = Field(default=60, ge=1, le=200)
-    search_candidate_pool_limit: int = Field(default=100, ge=1, le=200)
+    search_vector_candidates: int = Field(default=100, ge=1, le=200)
+    search_keyword_candidates: int = Field(default=100, ge=1, le=200)
+    search_candidate_pool_limit: int = Field(default=150, ge=1, le=200)
     search_rrf_k: int = Field(default=60, ge=1, le=1000)
     search_rate_limit_requests: int = Field(default=30, ge=1)
     search_rate_limit_window_seconds: int = Field(default=60, ge=1)
